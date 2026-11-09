@@ -129,6 +129,8 @@ export interface GateOptions {
   scopePath?: string;
   /** operator explicitly confirmed there is no scope */
   noScopeConfirmed?: boolean;
+  /** interactive session with no engagement: every network call is refused */
+  denyAll?: string;
   confirmedAt?: string;
   settings?: { softStopErrors?: number; evidenceRecords?: number; bulkEvidence?: boolean };
 }
@@ -143,8 +145,11 @@ export class ScopeGate {
   readonly defaultAggression: Aggression;
   readonly noScope: boolean;
 
+  private readonly denyReason?: string;
+
   constructor(opts: GateOptions) {
     this.noScope = opts.noScopeConfirmed === true;
+    this.denyReason = opts.denyAll;
     let parsed: ScopeFile | null = null;
     if (opts.scopePath) {
       const path = resolve(opts.scopePath);
@@ -152,7 +157,7 @@ export class ScopeGate {
       parsed = YAML.parse(readFileSync(path, 'utf8')) as ScopeFile;
     }
     this.scope = parsed;
-    if (!parsed && !this.noScope) {
+    if (!parsed && !this.noScope && !this.denyReason) {
       throw new Error(
         'no scope configured: pass --scope <file>, or --no-scope --i-confirm after typing the confirmation',
       );
@@ -182,6 +187,7 @@ export class ScopeGate {
   /** async because DNS must be resolved before the decision is trustworthy */
   async check(req: RequestShape): Promise<Decision> {
     const aggression = this.defaultAggression;
+    if (this.denyReason) return { ok: false, reason: this.denyReason, aggression };
     let hostname: string;
     let port: number | undefined;
     let path: string | undefined;

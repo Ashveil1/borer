@@ -63,6 +63,11 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  if (argv.length === 0) {
+    printHelp();
+    return 0;
+  }
+
   const command = positionals[0] ?? 'chat';
   const task = values.task ?? positionals.slice(1).join(' ');
 
@@ -80,12 +85,17 @@ export async function main(argv: string[]): Promise<number> {
   });
   const profile = cfg.providers[0]!;
 
+  // an interactive session may start without an engagement: the gate then refuses
+  // every network call instead of crashing, and the operator can keep working offline.
+  const unscopedChat = !values.scope && !values['no-scope'] && command === 'chat';
   const gate = new ScopeGate({
     scopePath: values.scope ? resolve(values.workdir, values.scope) : undefined,
     noScopeConfirmed: values['no-scope'] === true,
     confirmedAt: values['no-scope'] ? new Date().toISOString() : undefined,
+    denyAll: unscopedChat ? 'no scope asserted: restart with --scope <file> to test a target' : undefined,
     settings: { softStopErrors: cfg.settings.softStopErrors },
   });
+
 
   const runDir = resolve(cfg.runDir, values['run-dir'] ?? newRunId());
   mkdirSync(runDir, { recursive: true });
@@ -144,6 +154,9 @@ export async function main(argv: string[]): Promise<number> {
   const client = new FallbackClient(cfg.providers, log, (attempt, delay, reason) =>
     renderer.info(`retry ${attempt} in ${Math.round(delay)}ms: ${reason}`),
   );
+  if (unscopedChat) {
+    renderer.warn('no scope asserted — every network call will be refused. run with --scope <file> to hunt a target.');
+  }
   const session = new AgentSession({
     profile,
     client: client as never,
@@ -158,7 +171,12 @@ export async function main(argv: string[]): Promise<number> {
   });
 
   renderer.info(`run ${runDir}`);
-  renderer.info(`scope proxy ${proxy.url} (child processes are gated); ${gate.noScope ? 'NO SCOPE mode' : 'scoped'}`);
+  const scopeState = gate.scope
+    ? `scoped: ${gate.scope.include?.hosts?.length ?? 0} host pattern(s), ${gate.scope.include?.cidrs?.length ?? 0} cidr(s)`
+    : gate.noScope
+      ? 'NO SCOPE (operator confirmed)'
+      : 'unscoped: everything denied';
+  renderer.info(`scope proxy ${proxy.url} (child processes are gated); ${scopeState}`);
   renderer.info(`${profile.model} · context ${profile.contextWindow} (${profile.contextSource})`);
   if (profile.contextSource === 'fallback') {
     renderer.info('context window unknown — assuming 32768 tokens; set CODEZ_PROVIDER_n_CONTEXT in .env');

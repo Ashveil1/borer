@@ -17,6 +17,7 @@ const c = {
 export interface Renderer {
   hooks: UiHooks;
   info(text: string): void;
+  warn(text: string): void;
 }
 
 export function createRenderer(opts: { quiet: boolean; showReasoning: boolean }): Renderer {
@@ -32,6 +33,11 @@ export function createRenderer(opts: { quiet: boolean; showReasoning: boolean })
 
   const ensureNewline = () => {
     if (!atLineStart) write('\n');
+  };
+
+  const warn = (text: string) => {
+    ensureNewline();
+    write(paint(c.yellow, `! ${text}\n`));
   };
 
   const hooks: UiHooks = {
@@ -89,5 +95,6 @@ export function createRenderer(opts: { quiet: boolean; showReasoning: boolean })
       ensureNewline();
       write(paint(c.magenta, `${text}\n`));
     },
+    warn,
   };
 }
