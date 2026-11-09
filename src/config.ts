@@ -121,14 +121,43 @@ function bool(value: string | undefined, fallback: boolean): boolean {
 
 export interface LoadOptions {
   cwd?: string;
+  /** explicit path; otherwise the search chain below is used */
   envPath?: string;
   overrides?: Partial<Settings>;
   profileIds?: string[];
 }
 
+/**
+ * Where a provider config may live, most specific first. Any of them can be
+ * overridden with CODEZ_ENV.
+ */
+export function envCandidates(cwd: string): string[] {
+  const out: string[] = [];
+  if (process.env.CODEZ_ENV) out.push(resolve(process.env.CODEZ_ENV));
+  out.push(resolve(cwd, '.env'));
+  out.push(resolve(cwd, '.codez.env'));
+  const home = process.env.HOME;
+  if (home) {
+    out.push(resolve(home, '.config/codez/.env'));
+    out.push(resolve(home, '.config/codez/env'));
+    out.push(resolve(home, '.codez.env'));
+  }
+  // the checkout this binary was built from
+  out.push(packageRoot() + '/.env');
+  out.push(packageRoot() + '/.env.local');
+  return [...new Set(out)];
+}
+
+function packageRoot(): string {
+  if (import.meta.url.startsWith('file:')) return resolve(new URL('../..', import.meta.url).pathname);
+  return process.cwd();
+}
+
 export function loadConfig(opts: LoadOptions = {}): AppConfig {
   const cwd = opts.cwd ?? process.cwd();
-  const envPath = resolve(cwd, opts.envPath ?? '.env');
+  const envPath = opts.envPath
+    ? resolve(cwd, opts.envPath)
+    : (envCandidates(cwd).find((path) => existsSync(path)) ?? resolve(cwd, '.env'));
   const env = { ...process.env, ...parseDotEnv(envPath) } as Record<string, string>;
 
   const providers: ProviderProfile[] = [];
@@ -181,7 +210,14 @@ export function loadConfig(opts: LoadOptions = {}): AppConfig {
 
   if (providers.length === 0) {
     throw new Error(
-      `no providers configured; expected CODEZ_PROVIDER_1_BASE_URL / _MODEL / _API_KEY in ${envPath}`,
+      [
+        'no providers configured.',
+        `Looked for CODEZ_PROVIDER_1_BASE_URL / _MODEL / _API_KEY in this order:`,
+        ...envCandidates(cwd).map((path) => `  ${existsSync(path) ? '*' : ' '} ${path}`),
+        '',
+        'Create one of those files (see .env.example) or point CODEZ_ENV at it:',
+        '  export CODEZ_ENV=~/codez/.env',
+      ].join('\n'),
     );
   }
 

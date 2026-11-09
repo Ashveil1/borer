@@ -51,6 +51,10 @@ CODEZ_PROVIDER_2_MODEL=deepseek-v4
 CODEZ_PROVIDER_2_API_KEY=...
 ```
 
+Config lookup order (first existing file wins, override with `CODEZ_ENV`):
+`./.env` → `./.codez.env` → `~/.config/codez/.env` → `~/.config/codez/env` → `~/.codez.env` →
+the `.env` next to the installed package. So `codez` works from any directory.
+
 Context window resolution order: `CODEZ_PROVIDER_n_CONTEXT` → `/models` catalogue →
 model-name table → 32768 with a warning.
 
