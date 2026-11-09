@@ -99,8 +99,9 @@ export function hostMatches(pattern: string, hostname: string): boolean {
   const p = pattern.toLowerCase().trim();
   const h = hostname.toLowerCase().trim().replace(/\.$/, '');
   const [patternHost, patternPort] = splitHostPort(p);
-  const [host] = splitHostPort(h);
-  if (patternPort !== undefined && patternPort !== splitHostPort(h)[1]) return false;
+  const [host, hostPort] = splitHostPort(h);
+  // a pattern may pin a port; only enforce it when the caller supplied one too
+  if (patternPort !== undefined && hostPort !== undefined && patternPort !== hostPort) return false;
   if (!patternHost) return false;
   if (patternHost === '*') return true;
   if (patternHost.startsWith('*.')) {

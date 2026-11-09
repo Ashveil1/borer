@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { loadConfig } from './config.js';
 import { ScopeGate } from './scope/gate.js';
+import { startChildProxy, proxyEnv } from './scope/child-proxy.js';
 import { EventLog, newRunId } from './log/events.js';
 import { ArtifactStore } from './context/artifacts.js';
 import { Store } from './store/db.js';
@@ -13,10 +14,13 @@ import { bashTool } from './tools/bash.js';
 import { metaTools } from './tools/meta.js';
 import { httpTool, netTool, transformTool, diffTool, mutateTool } from './tools/net.js';
 import { verifyTool, reportTool } from './tools/evidence.js';
+import { BackgroundJobs, jobTool } from './tools/jobs.js';
+import { sessionTool, loadMessages } from './tools/session.js';
 import { AgentSession } from './session/loop.js';
+import { notify, notifyConfigFromEnv } from './runner/notify.js';
 import { createRenderer } from './ui/render.js';
-import type { OpenAICompatClient } from './provider/openai-chat.js';
-import { OpenAICompatClient as Client } from './provider/openai-chat.js';
+import { FallbackClient } from './provider/fallback.js';
+import { OpenAICompatClient } from './provider/openai-chat.js';
 import type { ProviderProfile } from './config.js';
 
 const NO_SCOPE_PHRASE = 'I ACCEPT RESPONSIBILITY';
@@ -47,6 +51,7 @@ export async function main(argv: string[]): Promise<number> {
       quiet: { type: 'boolean', default: false },
       'no-reasoning': { type: 'boolean', default: false },
       task: { type: 'string' },
+      resume: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
     },
   });
@@ -96,9 +101,17 @@ export async function main(argv: string[]): Promise<number> {
     runDir,
   });
 
+  // every child process inherits proxy env vars so the scope gate covers bash too
+  const proxy = await startChildProxy(gate, log);
+  Object.assign(process.env, proxyEnv(proxy.url));
+
+  const jobs = new BackgroundJobs(runDir, store, log, values.workdir);
+
   const tools = new ToolRegistry([
     ...fsTools,
     bashTool,
+    jobTool,
+    sessionTool,
     httpTool,
     netTool,
     transformTool,
@@ -121,23 +134,29 @@ export async function main(argv: string[]): Promise<number> {
     settings: cfg.settings,
     signal: abort.signal,
     notify: (text) => log.append('notify', { text }),
+    jobs,
   };
 
   const renderer = createRenderer({ quiet: values.quiet, showReasoning: cfg.settings.showReasoning });
+  await applyModelCatalogue(cfg.providers, renderer);
+  const client = new FallbackClient(cfg.providers, log, (attempt, delay, reason) =>
+    renderer.info(`retry ${attempt} in ${Math.round(delay)}ms: ${reason}`),
+  );
   const session = new AgentSession({
     profile,
-    client: new Client(profile, {
-      onRetry: (attempt, delay, reason) => renderer.info(`retry ${attempt} in ${Math.round(delay)}ms: ${reason}`),
-    }),
+    client: client as never,
+    contextWindow: client.contextWindow,
     tools,
     ctx,
     settings: cfg.settings,
     log,
     ui: renderer.hooks,
     shouldStop: () => existsSync(stopFile),
+    initialMessages: values.resume ? loadMessages(runDir) : undefined,
   });
 
   renderer.info(`run ${runDir}`);
+  renderer.info(`scope proxy ${proxy.url} (child processes are gated); ${gate.noScope ? 'NO SCOPE mode' : 'scoped'}`);
   renderer.info(`${profile.model} · context ${profile.contextWindow} (${profile.contextSource})`);
   if (profile.contextSource === 'fallback') {
     renderer.info('context window unknown — assuming 32768 tokens; set CODEZ_PROVIDER_n_CONTEXT in .env');
@@ -152,6 +171,17 @@ export async function main(argv: string[]): Promise<number> {
       const result = await session.run(task);
       writeFileSync(resolve(runDir, 'summary.md'), result.summary || '(model produced no summary)');
       renderer.info(`done in ${result.turns} turns · ${fmtUsage(result.usage)} · ${runDir}/summary.md`);
+      const findings = store.listFindings();
+      void notify(
+        notifyConfigFromEnv(),
+        `codez: ${result.outcome} — ${findings.length} finding(s)`,
+        [
+          result.summary.slice(0, 2500),
+          '',
+          `run: ${runDir}`,
+          findings.map((f) => `- ${f.severity} ${f.asset} — ${f.title}`).join('\n'),
+        ].join('\n'),
+      );
       return 0;
     }
 
@@ -164,6 +194,7 @@ export async function main(argv: string[]): Promise<number> {
     printHelp();
     return 2;
   } finally {
+    await proxy.close();
     await log.close();
   }
 }
@@ -197,6 +228,32 @@ async function chatLoop(
   rl.close();
 }
 
+/**
+ * Ask each gateway for its model catalogue: it knows the real context window, which
+ * beats guessing from the model name.
+ */
+async function applyModelCatalogue(
+  providers: ProviderProfile[],
+  renderer: ReturnType<typeof createRenderer>,
+): Promise<void> {
+  await Promise.all(
+    providers.map(async (profile) => {
+      try {
+        const entries = await new OpenAICompatClient(profile).catalog();
+        const match = entries.find(
+          (e) => e.id === profile.model || e.id.endsWith(`/${profile.model}`) || profile.model.endsWith(e.id),
+        );
+        if (match?.context) {
+          profile.contextWindow = match.context;
+          profile.contextSource = 'detected';
+        }
+      } catch {
+        renderer.info(`could not read /models from ${profile.baseUrl}; using ${profile.contextWindow} tokens (${profile.contextSource})`);
+      }
+    }),
+  );
+}
+
 function fmtUsage(usage: { promptTokens: number; completionTokens: number; cachedTokens: number }): string {
   const cacheRate = usage.promptTokens > 0 ? Math.round((usage.cachedTokens / usage.promptTokens) * 100) : 0;
   return `prompt ${usage.promptTokens} (cached ${cacheRate}%) · completion ${usage.completionTokens}`;
@@ -222,5 +279,5 @@ options:
 `);
 }
 
-export { Client as OpenAICompatClient };
+
 export type { ProviderProfile };

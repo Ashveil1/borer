@@ -209,30 +209,41 @@ export const reportTool: Tool = {
 /** CVSS v3.1 base score, the exact spec formula */
 export function scoreCvss31(vector: string): { base: number; severity: string; vector: string } | null {
   if (!vector.startsWith('CVSS:3.1/')) return null;
-  const parts = new Map(vector.slice('CVSS:3.1/'.length).split('/').map((p) => [p[0], p.slice(2)] as const));
-  const AV = { N: 0.85, A: 0.62, L: 0.55, P: 0.2 }[parts.get('A') ?? ''] as number | undefined;
-  const AC = { L: 0.77, H: 0.44 }[parts.get('C') ?? ''] as number | undefined;
-  const PR_U = { N: 0.85, L: 0.62, H: 0.27 }[parts.get('P') ?? ''] as number | undefined;
-  const PR_C = { N: 0.85, L: 0.68, H: 0.5 }[parts.get('P') ?? ''] as number | undefined;
-  const UI = { N: 0.85, R: 0.62 }[parts.get('U') ?? ''] as number | undefined;
-  const S = parts.get('S') === 'C' ? 1 : 0;
-  const CIA = { H: 0.56, L: 0.22, N: 0 } as Record<string, number>;
-  const C = CIA[parts.get('C') ?? ''];
-  const I = CIA[parts.get('I') ?? ''];
-  const A = CIA[parts.get('A') ?? ''];
-  const PR = S ? PR_C : PR_U;
-  if (!AV || !AC || !PR || !UI || C === undefined || I === undefined || A === undefined) return null;
+  const m = new Map(
+    vector
+      .slice('CVSS:3.1/'.length)
+      .split('/')
+      .map((metric) => metric.split(':') as [string, string]),
+  );
 
-  const iscBase = 1 - (1 - C) * (1 - I) * (1 - A);
-  const isc = S ? 7.52 * (iscBase - 0.029) - 3.25 * Math.pow(iscBase - 0.02, 15) : 6.42 * iscBase;
+  const AV = { N: 0.85, A: 0.62, L: 0.55, P: 0.2 }[m.get('AV') ?? ''];
+  const AC = { L: 0.77, H: 0.44 }[m.get('AC') ?? ''];
+  const scopeChanged = m.get('S') === 'C';
+  const PR = (scopeChanged ? { N: 0.85, L: 0.68, H: 0.5 } : { N: 0.85, L: 0.62, H: 0.27 })[m.get('PR') ?? ''];
+  const UI = { N: 0.85, R: 0.62 }[m.get('UI') ?? ''];
+  const cia = { H: 0.56, L: 0.22, N: 0 } as Record<string, number>;
+  const C = cia[m.get('C') ?? ''];
+  const I = cia[m.get('I') ?? ''];
+  const A = cia[m.get('A') ?? ''];
+  if (AV === undefined || AC === undefined || PR === undefined || UI === undefined) return null;
+  if (C === undefined || I === undefined || A === undefined) return null;
+
+  const issBase = 1 - (1 - C) * (1 - I) * (1 - A);
+  const iss = scopeChanged ? 7.52 * (issBase - 0.029) - 3.25 * Math.pow(issBase - 0.02, 15) : 6.42 * issBase;
   const exploitability = 8.22 * AV * AC * PR * UI;
 
-  let base: number;
-  if (isc <= 0) base = 0;
-  else if (S) base = Math.round(Math.min(1.08 * (isc + exploitability), 10) * 10) / 10;
-  else base = Math.round(Math.min(isc + exploitability, 10) * 10) / 10;
+  // CVSS uses Roundup (ceiling to one decimal), not normal rounding
+  const roundup = (value: number) => {
+    const int = Math.round(value * 100_000);
+    return int % 10_000 === 0 ? int / 100_000 : (Math.floor(int / 10_000) + 1) / 10;
+  };
+  const base =
+    iss <= 0
+      ? 0
+      : scopeChanged
+        ? roundup(Math.min(1.08 * (iss + exploitability), 10))
+        : roundup(Math.min(iss + exploitability, 10));
 
-  const severity =
-    base === 0 ? 'none' : base < 4 ? 'low' : base < 7 ? 'medium' : base < 9 ? 'high' : 'critical';
+  const severity = base === 0 ? 'none' : base < 4 ? 'low' : base < 7 ? 'medium' : base < 9 ? 'high' : 'critical';
   return { base, severity, vector };
 }

@@ -55,6 +55,22 @@ export class OpenAICompatClient {
     return this.profile.model;
   }
 
+  /** model catalogue with context lengths, when the gateway exposes them */
+  async catalog(signal?: AbortSignal): Promise<Array<{ id: string; context: number | null }>> {
+    const res = await fetch(`${this.profile.baseUrl}/models`, {
+      headers: this.headers(),
+      signal: signal ?? AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) throw new ProviderError(`/models failed (${res.status})`, res.status, false);
+    const json = (await res.json()) as {
+      data?: Array<{ id?: string; context_length?: number; max_model_len?: number; max_context_length?: number }>;
+    };
+    return (json.data ?? []).map((m) => ({
+      id: m.id ?? '',
+      context: m.context_length ?? m.max_model_len ?? m.max_context_length ?? null,
+    }));
+  }
+
   async listModels(signal?: AbortSignal): Promise<string[]> {
     const res = await fetch(`${this.profile.baseUrl}/models`, {
       headers: this.headers(),

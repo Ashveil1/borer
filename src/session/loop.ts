@@ -1,6 +1,8 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ProviderProfile, Settings } from '../config.js';
 import type { ChatMessage, ProviderEvent, ToolCallRequest, Usage } from '../provider/types.js';
-import type { OpenAICompatClient } from '../provider/openai-chat.js';
+import type { CompletionRequest } from '../provider/types.js';
 import type { ToolContext, ToolRegistry } from '../tools/registry.js';
 import type { EventLog } from '../log/events.js';
 
@@ -14,9 +16,15 @@ export interface UiHooks {
   onInfo?(text: string): void;
 }
 
+export interface StreamingClient {
+  stream(req: CompletionRequest): AsyncGenerator<ProviderEvent>;
+}
+
 export interface SessionDeps {
   profile: ProviderProfile;
-  client: OpenAICompatClient;
+  client: StreamingClient;
+  /** overrides profile.contextWindow when several gateways are in the fallback chain */
+  contextWindow?: number;
   tools: ToolRegistry;
   ctx: ToolContext;
   settings: Settings;
@@ -26,6 +34,8 @@ export interface SessionDeps {
   ui?: UiHooks;
   /** returns true when the current run should stop before the next turn */
   shouldStop?: () => boolean;
+  /** transcript restored from disk (codez run --resume) */
+  initialMessages?: ChatMessage[];
 }
 
 export interface RunResult {
@@ -53,6 +63,7 @@ export class AgentSession {
   constructor(private readonly deps: SessionDeps) {
     this.messages = [{ role: 'system', content: buildSystemPrompt(deps) }];
     this.toolBytes = JSON.stringify(deps.tools.defs()).length;
+    if (deps.initialMessages?.length) this.messages.push(...deps.initialMessages);
     deps.ctx.finish = (summary, outcome) => {
       this.finished = true;
       this.finishSummary = summary;
@@ -110,6 +121,11 @@ export class AgentSession {
       if (this.finished) break;
     }
 
+    try {
+      writeFileSync(join(this.deps.ctx.runDir, 'messages.json'), JSON.stringify(this.messages, null, 1));
+    } catch {
+      /* transcript persistence is best effort */
+    }
     this.deps.log.append('run.end', {
       outcome: this.finishOutcome,
       turns,
@@ -279,7 +295,7 @@ export class AgentSession {
   }
 
   private maybeCompact(): void {
-    const window = this.deps.profile.contextWindow;
+    const window = this.deps.contextWindow ?? this.deps.profile.contextWindow;
     if (this.lastPromptTokens < window * this.deps.settings.compactAt) return;
 
     const keep = this.deps.settings.verbatimTurns;
@@ -356,7 +372,7 @@ export function buildSystemPrompt(deps: SessionDeps): string {
     scopeBlock || '(no scope configured)',
     '</engagement>',
     '',
-    `Model: ${deps.profile.model}. Context window: ${deps.profile.contextWindow} tokens.`,
+    `Model: ${deps.profile.model}. Context window: ${deps.contextWindow ?? deps.profile.contextWindow} tokens.`,
     '',
     'You have a shell, file tools, a persistent notes database, artifact storage, HTTP and raw socket clients, and text/data utilities. The full list is in your tool schema. They are all available at all times; use whatever helps.',
     '',
