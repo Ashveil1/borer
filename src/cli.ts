@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { loadConfig } from './config.js';
 import { ScopeGate } from './scope/gate.js';
 import { startChildProxy, proxyEnv } from './scope/child-proxy.js';
@@ -51,6 +52,7 @@ export async function main(argv: string[]): Promise<number> {
       quiet: { type: 'boolean', default: false },
       'no-reasoning': { type: 'boolean', default: false },
       task: { type: 'string' },
+      targets: { type: 'string' },
       resume: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
     },
@@ -185,6 +187,15 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     }
 
+    if (command === 'hunt') {
+      const targetsFile = values.targets;
+      if (!targetsFile) {
+        console.error('usage: codez hunt --targets targets.txt --scope scope.yaml');
+        return 2;
+      }
+      return await huntQueue(targetsFile, values.scope, values.workdir, task, renderer);
+    }
+
     if (command === 'chat') {
       await chatLoop(session, renderer, task);
       return 0;
@@ -252,6 +263,58 @@ async function applyModelCatalogue(
       }
     }),
   );
+}
+
+/**
+ * Unattended queue: one isolated run per target, sequentially (RAM is finite),
+ * so a crash on one target cannot poison the next.
+ */
+async function huntQueue(
+  targetsFile: string,
+  scope: string | undefined,
+  workdir: string,
+  taskTemplate: string | undefined,
+  renderer: ReturnType<typeof createRenderer>,
+): Promise<number> {
+  const { readFileSync } = await import('node:fs');
+  const targets = readFileSync(resolve(workdir, targetsFile), 'utf8')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'));
+  if (targets.length === 0) {
+    console.error('no targets in ' + targetsFile);
+    return 2;
+  }
+  renderer.info(`queue: ${targets.length} target(s)`);
+  let failures = 0;
+  for (const [index, target] of targets.entries()) {
+    const task =
+      taskTemplate?.replaceAll('{target}', target) ??
+      `Hunt for vulnerabilities in ${target}. Map the surface, test parameters, verify every suspected issue with a reproducible command, write a report for each confirmed finding, and finish when nothing is left to try.`;
+    const runName = `${newRunId()}-${target.replace(/[^a-z0-9]+/gi, '-').slice(0, 30)}`;
+    renderer.info(`[${index + 1}/${targets.length}] ${target} → ${runName}`);
+    const code = await new Promise<number>((done) => {
+      const child = spawn(
+        process.execPath,
+        [
+          new URL('../bin/codez', import.meta.url).pathname,
+          'run',
+          task,
+          ...(scope ? ['--scope', scope] : []),
+          '--workdir',
+          workdir,
+          '--run-dir',
+          runName,
+          '--quiet',
+        ],
+        { stdio: 'inherit' },
+      );
+      child.on('close', (c) => done(c ?? 1));
+    });
+    if (code !== 0) failures++;
+  }
+  renderer.info(`queue done: ${targets.length - failures}/${targets.length} ok`);
+  return failures === 0 ? 0 : 1;
 }
 
 function fmtUsage(usage: { promptTokens: number; completionTokens: number; cachedTokens: number }): string {
