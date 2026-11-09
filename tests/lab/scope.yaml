@@ -1,0 +1,16 @@
+asserted_at: 2026-11-09T00:00:00Z
+asserted_by: operator (local lab only)
+include:
+  hosts:
+    - 127.0.0.1
+    - localhost
+  ports: [8080]
+exclude:
+  hosts: []
+limits:
+  max_body_bytes: 262144
+  soft_stop_errors: 20
+aggression:
+  default: destructive
+data:
+  evidence_records: 5

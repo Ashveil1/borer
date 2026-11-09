@@ -1,0 +1,205 @@
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+export type ApiKind = 'chat' | 'responses';
+
+export interface ProviderProfile {
+  /** stable id used by --profile and config */
+  id: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  api: ApiKind;
+  contextWindow: number;
+  contextSource: 'env' | 'detected' | 'fallback';
+  maxOutputTokens: number;
+  temperature?: number;
+  topP?: number;
+  reasoningEffort?: string;
+  parallelToolCalls: boolean;
+  extraHeaders: Record<string, string>;
+}
+
+export interface Settings {
+  /** tool result bytes kept inline before spilling to an artifact */
+  inlineBudget: number;
+  /** fraction of contextWindow that triggers compaction */
+  compactAt: number;
+  /** turns kept verbatim before digesting */
+  verbatimTurns: number;
+  /** how many assistant turns with zero progress before we nudge the model */
+  noProgressNudge: number;
+  /** consecutive 5xx / socket errors on one host before soft-stop */
+  softStopErrors: number;
+  /** evidence records captured by default; --bulk-evidence lifts it */
+  evidenceRecords: number;
+  bulkEvidence: boolean;
+  showReasoning: boolean;
+  /** stop with an error when the context window is unknown instead of falling back */
+  strictContext: boolean;
+  webSearch: 'off' | 'searxng' | 'brave' | 'ddg';
+  webSearchEndpoint?: string;
+}
+
+export interface AppConfig {
+  providers: ProviderProfile[];
+  settings: Settings;
+  runDir: string;
+  envPath: string;
+}
+
+const DEFAULT_SETTINGS: Settings = {
+  inlineBudget: 8 * 1024,
+  compactAt: 0.8,
+  verbatimTurns: 12,
+  noProgressNudge: 40,
+  softStopErrors: 20,
+  evidenceRecords: 3,
+  bulkEvidence: false,
+  showReasoning: true,
+  strictContext: false,
+  webSearch: 'off',
+};
+
+/** model name -> context window, best effort only */
+const CONTEXT_HINTS: Array<[RegExp, number]> = [
+  [/gpt-5/i, 272_000],
+  [/gpt-4\.1/i, 1_047_576],
+  [/gpt-4o/i, 128_000],
+  [/o[34](-|$)/i, 200_000],
+  [/claude.*(sonnet|opus)-4/i, 200_000],
+  [/claude/i, 200_000],
+  [/gemini-2\.5/i, 1_048_576],
+  [/gemini/i, 1_000_000],
+  [/qwen3/i, 262_144],
+  [/qwen/i, 131_072],
+  [/deepseek/i, 131_072],
+  [/llama-?4/i, 131_072],
+  [/llama/i, 131_072],
+  [/mistral/i, 131_072],
+  [/kimi/i, 262_144],
+  [/glm-?4/i, 200_000],
+];
+
+export function parseDotEnv(path: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!existsSync(path)) return out;
+  for (const rawLine of readFileSync(path, 'utf8').split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let value = line.slice(eq + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+export function detectContextWindow(model: string): number | null {
+  for (const [re, size] of CONTEXT_HINTS) if (re.test(model)) return size;
+  return null;
+}
+
+function num(value: string | undefined, fallback: number): number {
+  if (value === undefined || value.trim() === '') return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function bool(value: string | undefined, fallback: boolean): boolean {
+  if (value === undefined || value.trim() === '') return fallback;
+  return /^(1|true|yes|on)$/i.test(value.trim());
+}
+
+export interface LoadOptions {
+  cwd?: string;
+  envPath?: string;
+  overrides?: Partial<Settings>;
+  profileIds?: string[];
+}
+
+export function loadConfig(opts: LoadOptions = {}): AppConfig {
+  const cwd = opts.cwd ?? process.cwd();
+  const envPath = resolve(cwd, opts.envPath ?? '.env');
+  const env = { ...process.env, ...parseDotEnv(envPath) } as Record<string, string>;
+
+  const providers: ProviderProfile[] = [];
+  for (let i = 1; i <= 8; i++) {
+    const baseUrl = env[`CODEZ_PROVIDER_${i}_BASE_URL`];
+    const model = env[`CODEZ_PROVIDER_${i}_MODEL`];
+    const apiKey = env[`CODEZ_PROVIDER_${i}_API_KEY`];
+    if (!baseUrl || !model || !apiKey) continue;
+
+    const declared = num(env[`CODEZ_PROVIDER_${i}_CONTEXT`], 0);
+    const detected = detectContextWindow(model);
+    let contextWindow: number;
+    let contextSource: ProviderProfile['contextSource'];
+    if (declared > 0) {
+      contextWindow = declared;
+      contextSource = 'env';
+    } else if (detected !== null) {
+      contextWindow = detected;
+      contextSource = 'detected';
+    } else if (DEFAULT_SETTINGS.strictContext || opts.overrides?.strictContext) {
+      throw new Error(
+        `context window unknown for model "${model}" (provider ${i}); set CODEZ_PROVIDER_${i}_CONTEXT in .env`,
+      );
+    } else {
+      contextWindow = 32_768;
+      contextSource = 'fallback';
+    }
+
+    providers.push({
+      id: env[`CODEZ_PROVIDER_${i}_NAME`] || `profile${i}`,
+      name: env[`CODEZ_PROVIDER_${i}_NAME`] || `profile${i}`,
+      baseUrl: baseUrl.replace(/\/+$/, ''),
+      model,
+      apiKey,
+      api: (env[`CODEZ_PROVIDER_${i}_API`] as ApiKind) || 'chat',
+      contextWindow,
+      contextSource,
+      maxOutputTokens: num(env[`CODEZ_PROVIDER_${i}_MAX_OUTPUT`], 8_192),
+      temperature: env[`CODEZ_PROVIDER_${i}_TEMPERATURE`]
+        ? num(env[`CODEZ_PROVIDER_${i}_TEMPERATURE`], 0)
+        : undefined,
+      topP: env[`CODEZ_PROVIDER_${i}_TOP_P`]
+        ? num(env[`CODEZ_PROVIDER_${i}_TOP_P`], 1)
+        : undefined,
+      reasoningEffort: env[`CODEZ_PROVIDER_${i}_REASONING_EFFORT`] || undefined,
+      parallelToolCalls: bool(env[`CODEZ_PROVIDER_${i}_PARALLEL`], true),
+      extraHeaders: {},
+    });
+  }
+
+  if (providers.length === 0) {
+    throw new Error(
+      `no providers configured; expected CODEZ_PROVIDER_1_BASE_URL / _MODEL / _API_KEY in ${envPath}`,
+    );
+  }
+
+  const settings: Settings = { ...DEFAULT_SETTINGS, ...parseSettingsFile(cwd), ...opts.overrides };
+  return {
+    providers: opts.profileIds ? providers.filter((p) => opts.profileIds!.includes(p.id)) : providers,
+    settings,
+    runDir: resolve(cwd, 'runs'),
+    envPath,
+  };
+}
+
+function parseSettingsFile(cwd: string): Partial<Settings> {
+  const path = resolve(cwd, 'settings.json');
+  if (!existsSync(path)) return {};
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as Partial<Settings>;
+  } catch {
+    return {};
+  }
+}
