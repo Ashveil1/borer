@@ -176,17 +176,22 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     const w = cols - 1;
     switch (e.kind) {
       case 'rule':
-        return [`${c.grey}${'─'.repeat(w)}${c.reset}`];
+        return [`${c.grey}${c.dim}── ${e.text}${c.reset}`];
       case 'user':
-        return wrap(`${c.blue}${c.bold}you ›${c.reset} ${e.text}`, w);
+        return wrap(`${c.grey}you ›${c.reset} ${e.text}`, w);
       case 'assistant':
         return wrap(e.text, w);
-      case 'reasoning':
-        return wrap(`${c.grey}${e.text}${c.reset}`, w);
+      case 'reasoning': {
+        // reasoning streams long; show only the live tail so it cannot wall
+        // the screen — full text stays in events.jsonl
+        const lines = wrap(`${c.grey}${e.text}${c.reset}`, w);
+        if (lines.length <= 2) return lines;
+        return [`${c.grey}⋯${c.reset}`, ...lines.slice(-2)];
+      }
       case 'tool':
         return wrap(e.text, w);
       case 'info':
-        return wrap(`${c.magenta}${e.text}${c.reset}`, w);
+        return wrap(`${c.grey}${e.text}${c.reset}`, w);
       case 'warn':
         return wrap(`${c.yellow}${e.text}${c.reset}`, w);
     }
@@ -194,13 +199,22 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
 
   function statusLine(): string {
     const s = statsFn();
-    const state = busy ? `${c.yellow}${c.bold}● working${c.reset}` : `${c.green}● idle${c.reset}`;
+    const state = busy ? `${c.yellow}● working${c.reset}` : `${c.green}● idle${c.reset}`;
     const left = [state, c.grey + truncate(opts.model, 24) + c.reset, `turn ${turn}`]
       .concat(s.left ? [s.left] : [])
       .join(` ${c.grey}·${c.reset} `);
     const right = [usageText, s.right].filter(Boolean).join('  ');
-    const pad = Math.max(1, cols - 1 - visibleWidth(left) - visibleWidth(right));
-    return `${c.grey}${'─'.repeat(1)}${c.reset}${left}${' '.repeat(pad)}${right}`;
+    const avail = Math.max(10, cols - 1 - visibleWidth(right) - 2);
+    let leftText = left;
+    if (visibleWidth(leftText) > avail) {
+      // drop the scope text first, then the model name, then hard-truncate
+      leftText = [state, `turn ${turn}`].join(` ${c.grey}·${c.reset} `);
+      if (visibleWidth(leftText) > avail) {
+        leftText = state;
+      }
+    }
+    const pad = ' '.repeat(Math.max(1, cols - 1 - visibleWidth(leftText) - visibleWidth(right)));
+    return `${leftText}${pad}${right}`;
   }
 
   function repaint(force = false): void {
@@ -414,7 +428,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
   const hooks: UiHooks = {
     onTurn(n) {
       turn = n;
-      push('rule', '');
+      push('rule', `turn ${n}`);
       scheduleRepaint();
     },
     onText(delta) {
@@ -434,7 +448,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     onToolStart(call: ToolCallRequest) {
       const e: Entry = {
         kind: 'tool',
-        text: `${c.cyan}→ ${call.name}${c.reset} ${c.grey}${truncate(call.arguments.replace(/\s+/g, ' '), 120)}${c.reset}`,
+        text: `${c.grey}→ ${call.name}${c.reset} ${c.grey}${truncate(call.arguments.replace(/\s+/g, ' '), 100)}${c.reset}`,
       };
       toolById.set(call.id, e);
       push('tool', e.text);
@@ -443,8 +457,8 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     onToolEnd(call, ok, ms, preview) {
       const e = toolById.get(call.id);
       const mark = ok ? `${c.green}✓${c.reset}` : `${c.red}✗${c.reset}`;
-      const line = `${mark} ${c.cyan}${call.name}${c.reset} ${c.grey}${ms}ms${c.reset}${
-        preview ? ` ${c.grey}· ${truncate(preview.replace(/\s+/g, ' '), 100)}${c.reset}` : ''
+      const line = `${mark} ${c.grey}${call.name} ${ms}ms${c.reset}${
+        preview ? ` ${c.grey}· ${truncate(preview.replace(/\s+/g, ' '), 80)}${c.reset}` : ''
       }`;
       if (e) e.text = line;
       else push('tool', line);
