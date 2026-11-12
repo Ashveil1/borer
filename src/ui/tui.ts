@@ -21,6 +21,8 @@ import type { UiHooks } from '../session/loop.js';
 import type { ToolCallRequest } from '../provider/types.js';
 
 const ESC = '\u001b[';
+/** the bare escape byte, for input parsing */
+const ESC_BYTE = '\u001b';
 
 const c = {
   reset: `${ESC}0m`,
@@ -91,8 +93,29 @@ function wrap(text: string, width: number): string[] {
   return out;
 }
 
+// Truncate by *visible* width. A plain s.slice() cuts through ANSI escapes and
+// leaves fragments like 'm' or '25h' on screen, so walk the string instead:
+// escapes are copied whole, printable characters are counted.
 function truncate(s: string, max: number): string {
-  return visibleWidth(s) <= max ? s : s.slice(0, Math.max(0, max - 1)) + '…';
+  if (visibleWidth(s) <= max) return s;
+  const limit = Math.max(0, max - 1);
+  let out = '';
+  let visible = 0;
+  for (let i = 0; i < s.length; ) {
+    if (s[i] === '\u001b') {
+      const match = /^\u001b\[[0-?]*[ -/]*[@-~]/.exec(s.slice(i));
+      if (match) {
+        out += match[0];
+        i += match[0].length;
+        continue;
+      }
+    }
+    if (visible >= limit) break;
+    out += s[i];
+    visible++;
+    i++;
+  }
+  return `${out}…`;
 }
 
 export interface CodezTui {
@@ -263,8 +286,8 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     carry = '';
     let i = 0;
     while (i < s.length) {
-      if (s.startsWith(`${ESC}[200~`, i)) {
-        const end = s.indexOf(`${ESC}[201~`, i + 6);
+      if (s.startsWith(`${ESC}200~`, i)) {
+        const end = s.indexOf(`${ESC}201~`, i + 6);
         if (end === -1) {
           // paste is still streaming in: hold everything from the marker on
           carry = s.slice(i);
@@ -276,7 +299,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
         continue;
       }
       // a marker split across chunks: keep the fragment, type nothing
-      if (s.length - i < 6 && `${ESC}[200~`.startsWith(s.slice(i))) {
+      if (s.length - i < 6 && `${ESC}200~`.startsWith(s.slice(i))) {
         carry = s.slice(i);
         return;
       }
@@ -339,74 +362,97 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
         i++;
         continue;
       }
-      if (ch === ESC) {
-        const seq = s.slice(i, i + 3);
-        if (seq === `${ESC}[A`) {
-          if (history.length) {
-            historyIdx = historyIdx === -1 ? history.length - 1 : Math.max(0, historyIdx - 1);
-            inputBuf = history[historyIdx]!;
-            cursor = inputBuf.length;
-          }
-          i += 3;
-          continue;
-        }
-        if (seq === `${ESC}[B`) {
-          if (historyIdx !== -1) {
-            historyIdx++;
-            if (historyIdx >= history.length) {
-              historyIdx = -1;
-              inputBuf = '';
-            } else inputBuf = history[historyIdx]!;
-            cursor = inputBuf.length;
-          }
-          i += 3;
-          continue;
-        }
-        if (seq === `${ESC}[C`) {
-          if (cursor < inputBuf.length) cursor++;
-          i += 3;
-          continue;
-        }
-        if (seq === `${ESC}[D`) {
-          if (cursor > 0) cursor--;
-          i += 3;
-          continue;
-        }
-        if (seq === `${ESC}[5~`) {
-          scrollOffset = Math.min(entriesFlatCount(), scrollOffset + rows - 4);
-          repaint(true);
-          i += 4;
-          continue;
-        }
-        if (seq === `${ESC}[6~`) {
-          scrollOffset = Math.max(0, scrollOffset - (rows - 4));
-          repaint(true);
-          i += 4;
-          continue;
-        }
-        if (seq === `${ESC}[H` || seq === `${ESC}[1~`) {
-          cursor = 0;
-          i += 3;
-          continue;
-        }
-        if (seq === `${ESC}[F` || seq === `${ESC}[4~`) {
-          cursor = inputBuf.length;
-          i += 3;
-          continue;
-        }
-        // unknown control sequence: swallow the whole CSI/SS3 sequence so its
-        // parameters are never typed into the input line
-        if (s[i + 1] === '[') {
-          const match = /^\x1b\[[0-9;?]*[ -/]*[@-~]/.exec(s.slice(i));
-          if (match) {
-            i += match[0].length;
-            continue;
-          }
-          // CSI still arriving: hold it for the next chunk
+      if (ch === ESC_BYTE) {
+        // a lone ESC may be the first byte of a sequence split across chunks
+        if (i + 1 >= s.length) {
           carry = s.slice(i);
           return;
         }
-        i += s[i + 1] === 'O' ? 3 : 1;
+        const next = s[i + 1];
+
+        // SS3: ESC O <final> — application-mode arrows and function keys
+        if (next === 'O') {
+          if (i + 3 > s.length) {
+            carry = s.slice(i);
+            return;
+          }
+          const final = s[i + 2];
+          if (final === 'A') {
+            if (history.length) {
+              historyIdx = historyIdx === -1 ? history.length - 1 : Math.max(0, historyIdx - 1);
+              inputBuf = history[historyIdx]!;
+              cursor = inputBuf.length;
+            }
+          } else if (final === 'B') {
+            if (historyIdx !== -1) {
+              historyIdx++;
+              if (historyIdx >= history.length) {
+                historyIdx = -1;
+                inputBuf = '';
+              } else inputBuf = history[historyIdx]!;
+              cursor = inputBuf.length;
+            }
+          } else if (final === 'C') {
+            if (cursor < inputBuf.length) cursor++;
+          } else if (final === 'D') {
+            if (cursor > 0) cursor--;
+          } else if (final === 'H') cursor = 0;
+          else if (final === 'F') cursor = inputBuf.length;
+          i += 3;
+          continue;
+        }
+
+        // CSI: ESC [ <params> <final>. Consume up to and including the final
+        // byte no matter what the parameters are — terminal replies, focus
+        // events, mouse reports and unknown keys all end here and none of
+        // them may be typed into the input line.
+        if (next === '[') {
+          const rest = s.slice(i);
+          const match = /^\x1b\[[0-?]*[ -/]*[@-~]/.exec(rest);
+          if (!match) {
+            // sequence still arriving: hold it, type nothing
+            carry = rest;
+            return;
+          }
+          const seq = match[0];
+          const params = seq.slice(2, -1);
+          const final = seq.slice(-1);
+          if (final === 'A') {
+            if (history.length) {
+              historyIdx = historyIdx === -1 ? history.length - 1 : Math.max(0, historyIdx - 1);
+              inputBuf = history[historyIdx]!;
+              cursor = inputBuf.length;
+            }
+          } else if (final === 'B') {
+            if (historyIdx !== -1) {
+              historyIdx++;
+              if (historyIdx >= history.length) {
+                historyIdx = -1;
+                inputBuf = '';
+              } else inputBuf = history[historyIdx]!;
+              cursor = inputBuf.length;
+            }
+          } else if (final === 'C') {
+            if (cursor < inputBuf.length) cursor++;
+          } else if (final === 'D') {
+            if (cursor > 0) cursor--;
+          } else if (final === 'H' || params === '1') {
+            cursor = 0;
+          } else if (final === 'F' || params === '4') {
+            cursor = inputBuf.length;
+          } else if (final === '~' && params === '5') {
+            scrollOffset = Math.min(entriesFlatCount(), scrollOffset + rows - 4);
+            repaint(true);
+          } else if (final === '~' && params === '6') {
+            scrollOffset = Math.max(0, scrollOffset - (rows - 4));
+            repaint(true);
+          }
+          i += seq.length;
+          continue;
+        }
+
+        // two-byte escape (ESC c, ESC 7, ...) or a stray ESC: drop it
+        i += 2;
         continue;
       }
       if (ch >= ' ') insert(ch);
