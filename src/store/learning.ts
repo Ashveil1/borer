@@ -1,7 +1,7 @@
 // Cross-session learning memory.
 //
 // A run is forgotten when it ends. This module keeps what was learned across
-// runs, in a single SQLite file per machine (~/.codez/memory.db), so the agent
+// runs, in a single SQLite file per machine (~/.borer/memory.db), so the agent
 // gets better the more it is used:
 //
 //   experience — what worked and what did not, keyed by a fingerprint of the
@@ -289,5 +289,5 @@ export class LearningMemory {
 }
 
 export function defaultMemoryPath(): string {
-  return process.env.CODEZ_MEMORY ?? join(homedir(), '.codez', 'memory.db');
+  return process.env.BORER_MEMORY ?? join(homedir(), '.borer', 'memory.db');
 }

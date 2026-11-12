@@ -4,7 +4,7 @@
 // the whole protocol. Each configured server's tools are exposed to the model as
 // `mcp__<server>__<tool>`, so a server can never shadow a native tool.
 //
-// Config lives in codez.config.yaml:
+// Config lives in borer.config.yaml:
 //
 //   mcp:
 //     servers:
@@ -66,7 +66,7 @@ class McpStdioConnection {
     await this.request('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: 'codez', version: '0.1.0' },
+      clientInfo: { name: 'borer', version: '0.1.0' },
     });
     this.notify('notifications/initialized', {});
   }

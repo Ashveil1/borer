@@ -40,7 +40,7 @@ test('cvss 3.1 base score matches the spec for known vectors', () => {
 });
 
 test('artifacts keep overflow and can be paged back', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'codez-art-'));
+  const dir = mkdtempSync(join(tmpdir(), 'borer-art-'));
   const store = new ArtifactStore({ dir });
   const text = Array.from({ length: 500 }, (_, i) => `line ${i} secret`).join('\n');
   const ref = store.put(text, 'http', 'big');
@@ -52,7 +52,7 @@ test('artifacts keep overflow and can be paged back', () => {
 });
 
 test('notes survive as structured rows with full-text query', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'codez-db-'));
+  const dir = mkdtempSync(join(tmpdir(), 'borer-db-'));
   const store = new Store(dir);
   store.putNote({ kind: 'endpoint', key: 'GET /profile', body: 'id parameter looks like an IDOR' });
   store.putNote({ kind: 'hypothesis', key: 'idor-profile', body: 'profile?id is reflected into the query' });
@@ -65,10 +65,10 @@ test('notes survive as structured rows with full-text query', () => {
 test('mutate is deterministic for a given seed', async () => {
   const args = { seed: "'", rules: ['case', 'url', 'traversal'], traversal_depth: 2, limit: 20 };
   const ctx = {
-    artifacts: new ArtifactStore({ dir: mkdtempSync(join(tmpdir(), 'codez-m-')) }),
+    artifacts: new ArtifactStore({ dir: mkdtempSync(join(tmpdir(), 'borer-m-')) }),
     settings: { inlineBudget: 8192 },
     log: { append() {}, appendHttp() {}, artifactMeta() {} },
-    store: new Store(mkdtempSync(join(tmpdir(), 'codez-mdb-'))),
+    store: new Store(mkdtempSync(join(tmpdir(), 'borer-mdb-'))),
   } as never;
   const a = await mutateTool.run(args as never, ctx);
   const b = await mutateTool.run(args as never, ctx);

@@ -12,8 +12,8 @@
 // twenty skills cost twenty lines. The model calls `skill` with a name to read
 // the body (and `skill` with a name and file to read a bundled reference).
 //
-// Search paths, first match wins: $CODEZ_SKILLS (colon-separated), ./.codez/skills,
-// ~/.codez/skills.
+// Search paths, first match wins: $BORER_SKILLS (colon-separated), ./.borer/skills,
+// ~/.borer/skills.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -41,11 +41,11 @@ function parseFrontMatter(text: string): { meta: Record<string, string>; body: s
 }
 
 export function skillDirs(workdir: string): string[] {
-  const dirs = (process.env.CODEZ_SKILLS ?? '')
+  const dirs = (process.env.BORER_SKILLS ?? '')
     .split(':')
     .map((d) => d.trim())
     .filter(Boolean);
-  dirs.push(resolve(workdir, '.codez', 'skills'), join(homedir(), '.codez', 'skills'));
+  dirs.push(resolve(workdir, '.borer', 'skills'), join(homedir(), '.borer', 'skills'));
   return dirs;
 }
 

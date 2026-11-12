@@ -1,12 +1,12 @@
-# codez
+# borer
 
-An autonomous security-testing agent harness. The model does the hunting; `codez` gives it the
+An autonomous security-testing agent harness. The model does the hunting; `borer` gives it the
 primitives, the memory and the feedback loop that make hunting possible at all.
 
 ```
-codez                                  # interactive chat in a full-screen TUI
-codez run "find vulnerabilities in 10.0.0.5:8080"
-codez run "hunt" --resume               # pick up the newest session here
+borer                                  # interactive chat in a full-screen TUI
+borer run "find vulnerabilities in 10.0.0.5:8080"
+borer run "hunt" --resume               # pick up the newest session here
 ```
 
 No bundled scanners, no wrapper around someone else's fuzzer. The agent reads, writes, runs its
@@ -15,7 +15,7 @@ general-purpose agent does not:
 
 1. **An audit trail that cannot be talked out of.** Every `http` call and every child process
    request goes through one observer and lands in `http.jsonl`. The record is the deliverable.
-2. **Memory across sessions.** Notes, artifacts and a full event log live on disk; `~/.codez/memory.db`
+2. **Memory across sessions.** Notes, artifacts and a full event log live on disk; `~/.borer/memory.db`
    keeps what worked and what did not, so the tenth run on a stack starts where the ninth ended.
 3. **Verification before reporting.** `verify` re-runs the PoC and measures reproducibility;
    `report` refuses to invent a CVSS score it cannot compute.
@@ -25,11 +25,11 @@ general-purpose agent does not:
 ## Install
 
 ```bash
-git clone <repo> && cd codez-ts
+git clone <repo> && cd borer
 npm install
 cp .env.example .env      # then fill in a provider
 npm run build
-npm link                  # gives you the `codez` command
+npm link                  # gives you the `borer` command
 ```
 
 Needs Node >= 22 (`node:sqlite`, `fetch`). No native dependencies.
@@ -40,16 +40,16 @@ Any OpenAI-compatible endpoint works — OpenAI, Azure, OpenRouter, vLLM, Ollama
 company gateway. One profile per endpoint; profiles form a fallback chain, tried in order.
 
 ```ini
-CODEZ_PROVIDER_1_NAME=primary
-CODEZ_PROVIDER_1_BASE_URL=https://api.openai.com/v1
-CODEZ_PROVIDER_1_MODEL=gpt-5
-CODEZ_PROVIDER_1_API_KEY=sk-...
-CODEZ_PROVIDER_1_CONTEXT=272000        # optional; detected from /models or the model name
+BORER_PROVIDER_1_NAME=primary
+BORER_PROVIDER_1_BASE_URL=https://api.openai.com/v1
+BORER_PROVIDER_1_MODEL=gpt-5
+BORER_PROVIDER_1_API_KEY=sk-...
+BORER_PROVIDER_1_CONTEXT=272000        # optional; detected from /models or the model name
 ```
 
-Config lookup order (first existing file wins, override with `CODEZ_ENV`):
-`./.env` → `./.codez.env` → `~/.config/codez/.env` → `~/.config/codez/env` → `~/.codez.env` →
-the `.env` next to the installed package. `codez` therefore works from any directory.
+Config lookup order (first existing file wins, override with `BORER_ENV`):
+`./.env` → `./.borer.env` → `~/.config/borer/.env` → `~/.config/borer/env` → `~/.borer.env` →
+the `.env` next to the installed package. `borer` therefore works from any directory.
 
 ## Targets and the audit trail
 
@@ -66,10 +66,10 @@ that needs a network namespace, which is not in v1.
 ## Commands
 
 ```bash
-codez                                   # chat
-codez run "<task>"                      # autonomous, exits when done
-codez --resume [--run-dir <id>]         # continue a run
-codez hunt --targets targets.txt        # unattended queue, one run per target
+borer                                   # chat
+borer run "<task>"                      # autonomous, exits when done
+borer --resume [--run-dir <id>]         # continue a run
+borer hunt --targets targets.txt        # unattended queue, one run per target
 ```
 
 In chat: `/resume` lists, resumes, archives or deletes sessions; `/usage`, `/help`, `/quit`.
@@ -97,7 +97,7 @@ Purpose-built for hunting:
 | `verify` | re-run a PoC N times, check determinism, pass/fail |
 | `report` | validated finding + CVSS 3.1 score + markdown in `reports/` |
 | `learn` | write to cross-session memory: experience, technique, target history |
-| `skill` | load a playbook from `.codez/skills/<name>/SKILL.md` |
+| `skill` | load a playbook from `.borer/skills/<name>/SKILL.md` |
 | `finish` | end the run with a summary; the model decides when it is done |
 
 Plus every tool of every configured MCP server, as `mcp__<server>__<tool>`.
@@ -106,7 +106,7 @@ Plus every tool of every configured MCP server, as `mcp__<server>__<tool>`.
 
 ### MCP servers
 
-`codez.config.yaml` (searched in `~/.config/codez/`, `./.codez/`, `./`; servers merge, later
+`borer.config.yaml` (searched in `~/.config/borer/`, `./.borer/`, `./`; servers merge, later
 files win):
 
 ```yaml
@@ -122,7 +122,7 @@ mcp:
 ```
 
 The server process starts with the session and dies with it. A declared relay is probed first:
-already listening means reuse and leave alone, otherwise codez starts it and stops it on exit.
+already listening means reuse and leave alone, otherwise borer starts it and stops it on exit.
 
 ### Skills
 
@@ -134,12 +134,12 @@ description: Confirm SQL injection safely — error-based first, then boolean.
 Order of tests: ...
 ```
 
-Directories searched: `$CODEZ_SKILLS`, `./.codez/skills`, `~/.codez/skills`. Only name and
+Directories searched: `$BORER_SKILLS`, `./.borer/skills`, `~/.borer/skills`. Only name and
 description enter the system prompt; the body loads on demand through the `skill` tool.
 
 ### Memory
 
-`~/.codez/memory.db` (override with `CODEZ_MEMORY`) survives every run: ranked techniques,
+`~/.borer/memory.db` (override with `BORER_MEMORY`) survives every run: ranked techniques,
 approach outcomes by `stack|vuln-class`, and per-host history. Each session prints what it
 already knows:
 
@@ -179,7 +179,7 @@ runs/<id>/
 ```bash
 npm run typecheck
 npm test                       # gate, cvss, artifacts, notes, mutate, target parsing
-npm run build                  # bin/codez runs from dist/, so build before testing
+npm run build                  # bin/borer runs from dist/, so build before testing
 node tests/lab/server.mjs 8080 # deliberately vulnerable local target
 ```
 

@@ -1,6 +1,6 @@
 // The engagement observer.
 //
-// codez has no allowlist. Every http/https request reaches the wire; this class
+// borer has no allowlist. Every http/https request reaches the wire; this class
 // exists to (a) validate the shape of a request before it is attempted, (b)
 // record which hosts the agent actually reached, and (c) hand out the aggression
 // level and DNS-pinned addresses the tools need. It never refuses a target.

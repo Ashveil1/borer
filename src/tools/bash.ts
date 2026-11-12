@@ -39,8 +39,8 @@ export const bashTool: Tool = {
       cwd,
       env: {
         ...process.env,
-        CODEZ_RUN_DIR: ctx.runDir,
-        CODEZ_WORKDIR: ctx.workdir,
+        BORER_RUN_DIR: ctx.runDir,
+        BORER_WORKDIR: ctx.workdir,
         PAGER: 'cat',
         GIT_PAGER: 'cat',
         TERM: 'dumb',

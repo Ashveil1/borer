@@ -38,7 +38,7 @@ export async function startChildProxy(gate: EngagementGate, log: EventLog): Prom
     try {
       parsed = new URL(target);
     } catch {
-      res.writeHead(400).end('codez proxy: absolute-form URL required');
+      res.writeHead(400).end('borer proxy: absolute-form URL required');
       return;
     }
     const decision = await gate.check({ url: parsed.toString(), method: req.method });
@@ -67,7 +67,7 @@ export async function startChildProxy(gate: EngagementGate, log: EventLog): Prom
     );
     upstream.on('error', (err) => {
       if (!res.headersSent) res.writeHead(502);
-      res.end(`codez proxy upstream error: ${err.message}`);
+      res.end(`borer proxy upstream error: ${err.message}`);
     });
     req.pipe(upstream);
   }
@@ -111,7 +111,7 @@ export async function startChildProxy(gate: EngagementGate, log: EventLog): Prom
     log.append('tool.denied', { via: 'proxy', url, reason });
     log.append('refusal', { via: 'proxy', url, reason });
     res.writeHead(403, { 'content-type': 'text/plain' });
-    res.end(`codez scope gate refused this request: ${reason}\n`);
+    res.end(`borer scope gate refused this request: ${reason}\n`);
   }
 
   await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));

@@ -1,4 +1,4 @@
-# MCP servers codez attaches to. Tools appear to the model as
+# MCP servers borer attaches to. Tools appear to the model as
 # mcp__<server>__<tool>. A server that fails to start prints a warning
 # and is skipped; it never takes the session down.
 

@@ -9,11 +9,11 @@ export interface NotifyConfig {
 
 export function notifyConfigFromEnv(env = process.env): NotifyConfig {
   return {
-    webhookUrl: env.CODEZ_WEBHOOK_URL || undefined,
-    telegramToken: env.CODEZ_TELEGRAM_TOKEN || undefined,
-    telegramChatId: env.CODEZ_TELEGRAM_CHAT_ID || undefined,
-    discordWebhookUrl: env.CODEZ_DISCORD_WEBHOOK || undefined,
-    limit: Number(env.CODEZ_NOTIFY_LIMIT ?? 20),
+    webhookUrl: env.BORER_WEBHOOK_URL || undefined,
+    telegramToken: env.BORER_TELEGRAM_TOKEN || undefined,
+    telegramChatId: env.BORER_TELEGRAM_CHAT_ID || undefined,
+    discordWebhookUrl: env.BORER_DISCORD_WEBHOOK || undefined,
+    limit: Number(env.BORER_NOTIFY_LIMIT ?? 20),
   };
 }
 

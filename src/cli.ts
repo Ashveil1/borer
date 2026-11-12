@@ -35,7 +35,7 @@ import {
 import { AgentSession } from './session/loop.js';
 import { notify, notifyConfigFromEnv } from './runner/notify.js';
 import { createRenderer } from './ui/render.js';
-import { createTui, type CodezTui } from './ui/tui.js';
+import { createTui, type BorerTui } from './ui/tui.js';
 import type { UiHooks } from './session/loop.js';
 import { FallbackClient } from './provider/fallback.js';
 import { OpenAICompatClient } from './provider/openai-chat.js';
@@ -139,9 +139,9 @@ export async function main(argv: string[]): Promise<number> {
   for (const tool of learningTools(memory)) tools.register(tool);
   const learned = memory.stats();
 
-  // MCP servers from codez.config.yaml — their tools appear as mcp__<server>__<tool>.
+  // MCP servers from borer.config.yaml — their tools appear as mcp__<server>__<tool>.
   // A server's companion daemon (a relay) is started first and stopped on exit,
-  // so nothing is left listening after codez quits.
+  // so nothing is left listening after borer quits.
   const relays: ManagedRelay[] = [];
   for (const server of cfg.mcpServers) {
     if (!server.relay) continue;
@@ -209,13 +209,13 @@ export async function main(argv: string[]): Promise<number> {
     );
   }
   if (profile.contextSource === 'fallback') {
-    renderer.info('context window unknown — assuming 32768 tokens; set CODEZ_PROVIDER_n_CONTEXT in .env');
+    renderer.info('context window unknown — assuming 32768 tokens; set BORER_PROVIDER_n_CONTEXT in .env');
   }
 
   try {
     if (command === 'run') {
       if (!task) {
-        console.error('usage: codez run "task"');
+        console.error('usage: borer run "task"');
         return 2;
       }
       const result = await session.run(task);
@@ -224,7 +224,7 @@ export async function main(argv: string[]): Promise<number> {
       const findings = store.listFindings();
       void notify(
         notifyConfigFromEnv(),
-        `codez: ${result.outcome} — ${findings.length} finding(s)`,
+        `borer: ${result.outcome} — ${findings.length} finding(s)`,
         [
           result.summary.slice(0, 2500),
           '',
@@ -238,7 +238,7 @@ export async function main(argv: string[]): Promise<number> {
     if (command === 'hunt') {
       const targetsFile = values.targets;
       if (!targetsFile) {
-        console.error('usage: codez hunt --targets targets.txt');
+        console.error('usage: borer hunt --targets targets.txt');
         return 2;
       }
       return await huntQueue(targetsFile, values.scope, values.workdir, task, renderer);
@@ -292,7 +292,7 @@ async function pickSession(
   say('sessions (newest first):');
   for (const line of formatSessionList(sessions)) say(line);
   say('pick a number, "d <n>" to delete, "a <n>" to archive, empty cancels');
-  const answer = (await ask('resume> ')).trim();
+  const answer = (await ask('resume203a ')).trim();
   if (!answer) return undefined;
   const [verb, arg] = answer.split(/\s+/, 2);
   const index = Number.parseInt(arg ?? verb ?? '', 10);
@@ -384,7 +384,7 @@ async function chatLoop(
  * instead of tearing the screen down.
  */
 async function tuiChatLoop(
-  ctx: Omit<LoopCtx, 'renderer'> & { tui: CodezTui },
+  ctx: Omit<LoopCtx, 'renderer'> & { tui: BorerTui },
   initial?: string,
 ): Promise<void> {
   let { session } = ctx;
@@ -455,7 +455,7 @@ function memoryBrief(memory: LearningMemory, task?: string): string {
 
 async function runTurn(
   session: AgentSession,
-  tui: CodezTui,
+  tui: BorerTui,
   line: string,
   log: EventLog,
 ): Promise<void> {
@@ -527,7 +527,7 @@ async function huntQueue(
       const child = spawn(
         process.execPath,
         [
-          new URL('../bin/codez', import.meta.url).pathname,
+          new URL('../bin/borer', import.meta.url).pathname,
           'run',
           task,
           ...(scope ? ['--scope', scope] : [target]),
@@ -553,18 +553,20 @@ function fmtUsage(usage: { promptTokens: number; completionTokens: number; cache
 }
 
 function printHelp(): void {
-  console.log(`codez — autonomous security testing agent
+  console.log(`borer — autonomous security testing agent
 
 usage:
-  codez                                interactive chat — open, name any target
-  codez <target>                       same, with the target announced up front
-  codez run "task" <target>            hunt autonomously and exit
-  codez hunt --targets targets.txt     unattended queue, one run per target
+  borer                              interactive chat
+  borer run "task"                   work autonomously and exit
+  borer run "task" --resume          pick up the newest session here
+  borer hunt --targets targets.txt   unattended queue, one run per line
 
-  Nothing is off limits: every http/https host and port is reachable, there is
-  no allowlist, no budget and no soft stop. Hosts named on the command line or
-  in chat are written to the audit trail; everything the agent actually
-  reaches is recorded in http.jsonl and the engagement record.
+in chat:
+  /resume   list, resume, archive or delete past sessions
+  /usage    context used      /help   this      /quit   leave
+
+  You say what you want in prose; the model decides which hosts that implies.
+  Every request that leaves the box is recorded in http.jsonl.
 `);
 }
 

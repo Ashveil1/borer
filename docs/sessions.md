@@ -1,6 +1,6 @@
 # Sessions and /resume
 
-Every `codez` invocation writes a session directory: `runs/<timestamp>-<rand>/`
+Every `borer` invocation writes a session directory: `runs/<timestamp>-<rand>/`
 containing `messages.json` (the transcript), `events.jsonl`, `http.jsonl`,
 `summary.md`. A chat session can be picked up later with the full transcript.
 
@@ -29,5 +29,5 @@ resume>
 
 ## From the shell
 
-`codez --resume` resumes the newest session in the current run directory.
+`borer --resume` resumes the newest session in the current run directory.
 Session directories are plain files: back up, grep, or copy them freely.

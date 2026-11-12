@@ -157,7 +157,7 @@ function performRequest(
 
     const headers: Record<string, string> = {
       host: target.host,
-      'user-agent': 'codez/0.1',
+      'user-agent': 'borer/0.1',
       accept: '*/*',
       connection: 'close',
       ...opts.headers,

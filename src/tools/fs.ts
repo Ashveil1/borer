@@ -99,7 +99,7 @@ export const editTool: Tool = {
       };
     }
     const after = args.all === true ? before.split(oldText).join(newText) : before.replace(oldText, newText);
-    const tmp = `${path}.codez.tmp`;
+    const tmp = `${path}.borer.tmp`;
     writeFileSync(tmp, after, 'utf8');
     renameSync(tmp, path);
     return { content: `edited ${path}\n${miniDiff(before, after)}` };

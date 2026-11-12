@@ -1,10 +1,10 @@
 {
-  "name": "codez",
+  "name": "borer",
   "version": "0.1.0",
   "description": "Autonomous cybersecurity agent harness",
   "type": "module",
   "bin": {
-    "codez": "./bin/codez"
+    "borer": "./bin/borer"
   },
   "engines": {
     "node": ">=22"
@@ -12,7 +12,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "node bin/codez",
+    "start": "node bin/borer",
     "test": "npm run build --silent && node --test dist/tests/"
   },
   "license": "GPL-3.0-or-later",

@@ -1,6 +1,6 @@
-# คำตอบสำหรับการกำหนดค่าโปรเจกต์ codez (Nightjar Harness Configuration Answers)
+# คำตอบสำหรับการกำหนดค่าโปรเจกต์ borer (Nightjar Harness Configuration Answers)
 
-เอกสารนี้รวบรวมคำตอบและข้อกำหนดทั้งหมดสำหรับการตั้งค่าโปรเจกต์ **codez** (ดัดแปลงและต่อยอดจากสเปก Nightjar Agent) ตามหัวข้อใน `QUESTIONS.md`
+เอกสารนี้รวบรวมคำตอบและข้อกำหนดทั้งหมดสำหรับการตั้งค่าโปรเจกต์ **borer** (ดัดแปลงและต่อยอดจากสเปก Nightjar Agent) ตามหัวข้อใน `QUESTIONS.md`
 
 ---
 
@@ -20,10 +20,10 @@
 * **B1. Base URL & Models**:
   1. `Base URL`: `https://developer.amd.com.cn/radeon/api/v1`
      * `Model`: `Qwen3.8-27B`
-     * `API Key`: `<REDACTED-see-.env-CODEZ_API_KEY_1>`
+     * `API Key`: `<REDACTED-see-.env-BORER_API_KEY_1>`
   2. `Base URL`: `https://api.tokenlab.amd.com/v1`
      * `Model`: `DeepSeek-V4.1-Flash`
-     * `API Key`: `<REDACTED-see-.env-CODEZ_API_KEY_2>`
+     * `API Key`: `<REDACTED-see-.env-BORER_API_KEY_2>`
 * **B2. Context Window**: **ระบบตรวจจับจากชื่อโมเดลอัตโนมัติ** หรือยอมให้ผู้ใช้ตั้งค่าเอง หากไม่ตั้งค่าและตรวจจับไม่ได้ ให้ระบบหยุดการทำงานเพื่อความปลอดภัย
 * **B3. งบประมาณต่อ Run**: **ไม่จำกัดโดยค่าเริ่มต้น (Unlimited Budget)** แต่สร้างสวิตช์และ Config เปิดให้ผู้ใช้กำหนดขอบเขตเพิ่มเติมได้ตามต้องการ
 * **B4. การตั้งค่า Model Optimization**: เลือกปรับแต่ง (Optimize) ค่า `temperature`, `top_p`, และ `reasoning_effort` ให้ดีที่สุดสำหรับแต่ละโมเดลที่นำมาทดสอบ พร้อมเปิดให้ผู้ใช้ปรับเปลี่ยนค่าได้ใน Config
@@ -77,7 +77,7 @@
 
 ## F. UX & Interface
 
-* **F1. Interactive Mode**: **มี Interactive Chat Mode สไตล์ Codex** ใช้แนวทางและดีไซน์จาก Codex มาปรับแต่ง พิมพ์ `codez` แล้วเรียกหน้าต่างทำงานขึ้นมาได้ทันที
+* **F1. Interactive Mode**: **มี Interactive Chat Mode สไตล์ Codex** ใช้แนวทางและดีไซน์จาก Codex มาปรับแต่ง พิมพ์ `borer` แล้วเรียกหน้าต่างทำงานขึ้นมาได้ทันที
 * **F2/F3. CLI/TUI Language**: **ภาษาอังกฤษล้วน** สำหรับตัวโปรแกรม CLI/TUI แต่ส่วนการตอบกลับของ AI ให้เป็นไปตามที่ผู้ใช้ร้องขอ
 * **F4. TUI Dashboard Layout**: แสดงผลสถิติสำคัญครบถ้วน และเปิดให้ปรับแต่งรายการแสดงผลในไฟล์ Config ได้
 * **F5. Reasoning Display**: **แสดง Reasoning/Thinking Log บนหน้าจอ** เหมือน Codex ปกติ
@@ -86,7 +86,7 @@
 
 ## G. Unattended Runner
 
-* **G1. Execution Entry Point & Naming**: ใช้ชื่อโปรเจกต์และคำสั่งว่า **`codez`** (แทน `nightjar` / `nightjard`)
+* **G1. Execution Entry Point & Naming**: ใช้ชื่อโปรเจกต์และคำสั่งว่า **`borer`** (แทน `nightjar` / `nightjard`)
 * **G2. Notifications**: **รองรับหลายช่องทาง** (Telegram, Discord, Generic Webhooks)
 * **G3. Budget Exhaustion Handler**: **หยุดทำงาน + เขียน Summary สรุปผล + ส่งการแจ้งเตือน**
 * **G4. Trigger Condition**: **ตื่นมาทำงานตามคำสั่งของผู้ใช้**
@@ -97,8 +97,8 @@
 ## H. Engineering & License
 
 * **H1. Testing Strategy**: **Unit tests + Integration tests** กับ Lab
-* **H2. Packaging**: **npm install** (ติดตั้งใช้งานทั่วระบบผ่าน CLI `codez`)
-* **H3. Project Name**: **`codez`**
+* **H2. Packaging**: **npm install** (ติดตั้งใช้งานทั่วระบบผ่าน CLI `borer`)
+* **H3. Project Name**: **`borer`**
 * **H4. License & Repository**: **Public Repository ภายใต้สัญญาอนุญาต GPLv3**
 * **H5. Version Control Strategy**: **Git Commit ทุกขั้นตอนการพัฒนา**
 * **H6. CI/CD Pipeline**: **เปิดใช้งาน GitHub Actions / CI**
@@ -112,4 +112,4 @@
   2. **ปลดล็อก Budget**: ไม่จำกัด Token / Request / Time ต่อรอบ เพื่อให้ Agent สามารถค้นหาช่องโหว่ได้อย่างต่อเนื่องจนกว่าจะสำเร็จ
   3. **Streamlined Interactive Scoping**: อนุญาตให้ผู้ใช้พิมพ์สั่งงานระดับสูงใน Chat (เช่น "หาช่องโหว่ example.com ให้หน่อย ทั้งเว็บทั้งหมด") แล้วให้ Agent ทำหน้าที่สอบถามรายละเอียดเพิ่มเติมจนครบถ้วน แล้วเริ่มปฏิบัติงานได้ทันที
 * **I2. ลำดับการพัฒนา**: **อนุมัติให้ดำเนินการตามลำดับขั้นตอนในแผนงาน**
-* **I3. สถานะการเริ่มลงมือ**: **อนุมัติให้เริ่มลงมือพัฒนาโปรเจกต์ codez ได้ทันที!**
+* **I3. สถานะการเริ่มลงมือ**: **อนุมัติให้เริ่มลงมือพัฒนาโปรเจกต์ borer ได้ทันที!**

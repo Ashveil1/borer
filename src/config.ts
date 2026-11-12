@@ -134,18 +134,18 @@ export interface LoadOptions {
 
 /**
  * Where a provider config may live, most specific first. Any of them can be
- * overridden with CODEZ_ENV.
+ * overridden with BORER_ENV.
  */
 export function envCandidates(cwd: string): string[] {
   const out: string[] = [];
-  if (process.env.CODEZ_ENV) out.push(resolve(process.env.CODEZ_ENV));
+  if (process.env.BORER_ENV) out.push(resolve(process.env.BORER_ENV));
   out.push(resolve(cwd, '.env'));
-  out.push(resolve(cwd, '.codez.env'));
+  out.push(resolve(cwd, '.borer.env'));
   const home = process.env.HOME;
   if (home) {
-    out.push(resolve(home, '.config/codez/.env'));
-    out.push(resolve(home, '.config/codez/env'));
-    out.push(resolve(home, '.codez.env'));
+    out.push(resolve(home, '.config/borer/.env'));
+    out.push(resolve(home, '.config/borer/env'));
+    out.push(resolve(home, '.borer.env'));
   }
   // the checkout this binary was built from
   out.push(packageRoot() + '/.env');
@@ -167,12 +167,12 @@ export function loadConfig(opts: LoadOptions = {}): AppConfig {
 
   const providers: ProviderProfile[] = [];
   for (let i = 1; i <= 8; i++) {
-    const baseUrl = env[`CODEZ_PROVIDER_${i}_BASE_URL`];
-    const model = env[`CODEZ_PROVIDER_${i}_MODEL`];
-    const apiKey = env[`CODEZ_PROVIDER_${i}_API_KEY`];
+    const baseUrl = env[`BORER_PROVIDER_${i}_BASE_URL`];
+    const model = env[`BORER_PROVIDER_${i}_MODEL`];
+    const apiKey = env[`BORER_PROVIDER_${i}_API_KEY`];
     if (!baseUrl || !model || !apiKey) continue;
 
-    const declared = num(env[`CODEZ_PROVIDER_${i}_CONTEXT`], 0);
+    const declared = num(env[`BORER_PROVIDER_${i}_CONTEXT`], 0);
     const detected = detectContextWindow(model);
     let contextWindow: number;
     let contextSource: ProviderProfile['contextSource'];
@@ -184,7 +184,7 @@ export function loadConfig(opts: LoadOptions = {}): AppConfig {
       contextSource = 'detected';
     } else if (DEFAULT_SETTINGS.strictContext || opts.overrides?.strictContext) {
       throw new Error(
-        `context window unknown for model "${model}" (provider ${i}); set CODEZ_PROVIDER_${i}_CONTEXT in .env`,
+        `context window unknown for model "${model}" (provider ${i}); set BORER_PROVIDER_${i}_CONTEXT in .env`,
       );
     } else {
       contextWindow = 32_768;
@@ -192,23 +192,23 @@ export function loadConfig(opts: LoadOptions = {}): AppConfig {
     }
 
     providers.push({
-      id: env[`CODEZ_PROVIDER_${i}_NAME`] || `profile${i}`,
-      name: env[`CODEZ_PROVIDER_${i}_NAME`] || `profile${i}`,
+      id: env[`BORER_PROVIDER_${i}_NAME`] || `profile${i}`,
+      name: env[`BORER_PROVIDER_${i}_NAME`] || `profile${i}`,
       baseUrl: baseUrl.replace(/\/+$/, ''),
       model,
       apiKey,
-      api: (env[`CODEZ_PROVIDER_${i}_API`] as ApiKind) || 'chat',
+      api: (env[`BORER_PROVIDER_${i}_API`] as ApiKind) || 'chat',
       contextWindow,
       contextSource,
-      maxOutputTokens: num(env[`CODEZ_PROVIDER_${i}_MAX_OUTPUT`], 8_192),
-      temperature: env[`CODEZ_PROVIDER_${i}_TEMPERATURE`]
-        ? num(env[`CODEZ_PROVIDER_${i}_TEMPERATURE`], 0)
+      maxOutputTokens: num(env[`BORER_PROVIDER_${i}_MAX_OUTPUT`], 8_192),
+      temperature: env[`BORER_PROVIDER_${i}_TEMPERATURE`]
+        ? num(env[`BORER_PROVIDER_${i}_TEMPERATURE`], 0)
         : undefined,
-      topP: env[`CODEZ_PROVIDER_${i}_TOP_P`]
-        ? num(env[`CODEZ_PROVIDER_${i}_TOP_P`], 1)
+      topP: env[`BORER_PROVIDER_${i}_TOP_P`]
+        ? num(env[`BORER_PROVIDER_${i}_TOP_P`], 1)
         : undefined,
-      reasoningEffort: env[`CODEZ_PROVIDER_${i}_REASONING_EFFORT`] || undefined,
-      parallelToolCalls: bool(env[`CODEZ_PROVIDER_${i}_PARALLEL`], true),
+      reasoningEffort: env[`BORER_PROVIDER_${i}_REASONING_EFFORT`] || undefined,
+      parallelToolCalls: bool(env[`BORER_PROVIDER_${i}_PARALLEL`], true),
       extraHeaders: {},
     });
   }
@@ -217,11 +217,11 @@ export function loadConfig(opts: LoadOptions = {}): AppConfig {
     throw new Error(
       [
         'no providers configured.',
-        `Looked for CODEZ_PROVIDER_1_BASE_URL / _MODEL / _API_KEY in this order:`,
+        `Looked for BORER_PROVIDER_1_BASE_URL / _MODEL / _API_KEY in this order:`,
         ...envCandidates(cwd).map((path) => `  ${existsSync(path) ? '*' : ' '} ${path}`),
         '',
-        'Create one of those files (see .env.example) or point CODEZ_ENV at it:',
-        '  export CODEZ_ENV=~/codez/.env',
+        'Create one of those files (see .env.example) or point BORER_ENV at it:',
+        '  export BORER_ENV=~/borer/.env',
       ].join('\n'),
     );
   }
@@ -237,7 +237,7 @@ export function loadConfig(opts: LoadOptions = {}): AppConfig {
 }
 
 /**
- * MCP servers from codez.config.yaml (or .codez/config.yaml):
+ * MCP servers from borer.config.yaml (or .borer/config.yaml):
  *
  *   mcp:
  *     servers:
@@ -247,12 +247,12 @@ export function loadConfig(opts: LoadOptions = {}): AppConfig {
  */
 function parseMcpServers(cwd: string): McpServerConfig[] {
   // Every config file is read and the servers are merged: a provider config in
-  // ~/.config/codez must not hide a project-local one that lists MCP servers.
+  // ~/.config/borer must not hide a project-local one that lists MCP servers.
   // Later files win on a name clash, so the more specific file overrides.
   const candidates = [
-    resolve(homedir(), '.config', 'codez', 'config.yaml'),
-    resolve(cwd, '.codez', 'config.yaml'),
-    resolve(cwd, 'codez.config.yaml'),
+    resolve(homedir(), '.config', 'borer', 'config.yaml'),
+    resolve(cwd, '.borer', 'config.yaml'),
+    resolve(cwd, 'borer.config.yaml'),
   ];
   const byName = new Map<string, McpServerConfig>();
   for (const path of candidates) {

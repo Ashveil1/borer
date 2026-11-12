@@ -1,6 +1,6 @@
 # nightjar — cybersecurity agent harness (design)
 
-วันที่: 2026-11-09 · สถานะ: รออนุมัติ · โฟลเดอร์: `/home/aponith/codez`
+วันที่: 2026-11-09 · สถานะ: รออนุมัติ · โฟลเดอร์: `/home/aponith/borer`
 
 ## 1. เจตนา (intent)
 

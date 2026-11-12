@@ -1,13 +1,13 @@
 // MCP server lifecycle.
 //
-// A stdio MCP server is a child process, so codez already owns its lifetime:
+// A stdio MCP server is a child process, so borer already owns its lifetime:
 // it starts when a session starts and dies when the session ends. That is the
 // whole contract, with two refinements:
 //
 //   relay — some servers (browse) need a companion daemon on a fixed port.
-//           The config can name it; codez starts it before the server and
+//           The config can name it; borer starts it before the server and
 //           stops it after, so nothing is left listening on the machine when
-//           codez exits. A relay that is already running is reused and left
+//           borer exits. A relay that is already running is reused and left
 //           alone: we only stop what we started.
 //
 //   probe — when a server is attached, its first tool is called once at
@@ -32,7 +32,7 @@ export interface RelayConfig {
 
 export interface ManagedRelay {
   config: RelayConfig;
-  /** true when codez started it, false when one was already running */
+  /** true when borer started it, false when one was already running */
   started: boolean;
   child?: ChildProcess;
   stop(): void;

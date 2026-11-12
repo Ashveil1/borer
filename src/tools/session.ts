@@ -63,7 +63,7 @@ export const sessionTool: Tool = {
         }
       }
       ctx.log.append('session.snapshot', { dir, label });
-      return { content: `snapshot written: ${dir}\nresume with: codez run "<task>" --run-dir ${ctx.runDir}` };
+      return { content: `snapshot written: ${dir}\nresume with: borer run "<task>" --run-dir ${ctx.runDir}` };
     }
 
     if (action === 'fork') {
@@ -79,7 +79,7 @@ export const sessionTool: Tool = {
       );
       ctx.log.append('session.snapshot', { fork: target, label });
       return {
-        content: `forked to ${target}\nnotes and artifacts are shared by copy; the original run is untouched.\nstart it with: codez run "<task>" --run-dir ${target}`,
+        content: `forked to ${target}\nnotes and artifacts are shared by copy; the original run is untouched.\nstart it with: borer run "<task>" --run-dir ${target}`,
       };
     }
 

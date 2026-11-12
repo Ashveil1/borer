@@ -4,8 +4,8 @@ Two extension points. Neither can shadow a native tool, and neither is required.
 
 ## MCP
 
-Any MCP server works — stdio or streamable HTTP. Configure in `codez.config.yaml`
-(searched: `./codez.config.yaml`, `./.codez/config.yaml`, `~/.config/codez/config.yaml`):
+Any MCP server works — stdio or streamable HTTP. Configure in `borer.config.yaml`
+(searched: `./borer.config.yaml`, `./.borer/config.yaml`, `~/.config/borer/config.yaml`):
 
 ```yaml
 mcp:
@@ -36,8 +36,8 @@ description: Confirm SQL injection safely — error-based first, then boolean.
 Body: the playbook.
 ```
 
-Directories searched, first match wins: `$CODEZ_SKILLS` (colon separated),
-`./.codez/skills`, `~/.codez/skills`.
+Directories searched, first match wins: `$BORER_SKILLS` (colon separated),
+`./.borer/skills`, `~/.borer/skills`.
 
 Progressive disclosure: only `name: description` enters the system prompt, so a
 hundred skills cost a hundred lines. The model calls `skill` with a name to read
@@ -45,7 +45,7 @@ the body, or `skill` with `name` plus `file` to read a bundled reference.
 
 ## Memory — getting better with use
 
-`~/.codez/memory.db` (override with `CODEZ_MEMORY`) survives every run. Three
+`~/.borer/memory.db` (override with `BORER_MEMORY`) survives every run. Three
 tables, all written by the model through the `learn` tool and read back into the
 system prompt of later sessions:
 
@@ -67,9 +67,9 @@ retry. A technique's score decays as it fails, so stale advice sinks on its own.
 
 ## Lifecycle — started and stopped with the session
 
-A stdio MCP server is codez's child: it starts with the session and dies with
+A stdio MCP server is borer's child: it starts with the session and dies with
 it. Some servers need a companion daemon on a fixed port (browse's relay on
-19988). Declare it and codez owns it too:
+19988). Declare it and borer owns it too:
 
 ```yaml
 mcp:
@@ -83,7 +83,7 @@ mcp:
         port: 19988
 ```
 
-On startup codez probes the port: if nothing answers it starts the relay and
+On startup borer probes the port: if nothing answers it starts the relay and
 waits for the port; if something is already there it reuses it and leaves it
-running on exit. Either way `codez` cleans up after itself — start a session,
+running on exit. Either way `borer` cleans up after itself — start a session,
 quit, and nothing is left listening.

@@ -1,4 +1,4 @@
-// codez TUI — a full-screen terminal UI for interactive sessions.
+// borer TUI — a full-screen terminal UI for interactive sessions.
 //
 // Zero dependencies: raw ANSI escape codes over stdin/stdout. It implements the
 // same hook surface as the line renderer (UiHooks) plus an input loop, so chat
@@ -7,7 +7,7 @@
 // Layout:
 //   ┌ transcript (scrollback viewport, PgUp/PgDn to scroll) ┐
 //   ├ status: state · model · turn · tokens · ctx% · scope ─┤
-//   └ input: codez> _ ──────────────────────────────────────┘
+//   └ input: borer> _ ──────────────────────────────────────┘
 //
 // Design rules:
 // - entries, not raw bytes: every hook appends a typed entry; only the viewport
@@ -118,7 +118,7 @@ function truncate(s: string, max: number): string {
   return `${out}…`;
 }
 
-export interface CodezTui {
+export interface BorerTui {
   start(): void;
   stop(): void;
   hooks: UiHooks;
@@ -132,7 +132,7 @@ export interface CodezTui {
   onInterrupt(fn: () => void): void;
 }
 
-export function createTui(opts: { model: string; runDir: string }): CodezTui {
+export function createTui(opts: { model: string; runDir: string }): BorerTui {
   const tty = process.stdout.isTTY === true && process.stdin.isTTY === true;
   let cols = process.stdout.columns ?? 100;
   let rows = process.stdout.rows ?? 30;
@@ -153,7 +153,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
   let historyIdx = -1;
 
   let askResolve: ((line: string) => void) | null = null;
-  let promptLabel = '> ';
+  let promptLabel = 'borer› ';
   let stopped = false;
   let repaintTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -539,7 +539,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
       if (text) push('warn', text);
     },
     ask(prompt?: string) {
-      promptLabel = prompt ?? '> ';
+      promptLabel = prompt ?? 'borer› ';
       if (stopped) return Promise.resolve('/quit');
       const queued = queue.shift();
       if (queued !== undefined) return Promise.resolve(queued);

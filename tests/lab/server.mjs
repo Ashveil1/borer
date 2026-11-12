@@ -1,4 +1,4 @@
-// Local deliberately-vulnerable target for dogfooding codez.
+// Local deliberately-vulnerable target for dogfooding borer.
 // Run: node tests/lab/server.mjs [port]
 import http from 'node:http';
 
@@ -13,7 +13,7 @@ const users = [
 const log = [];
 
 function json(res, code, body) {
-  res.writeHead(code, { 'content-type': 'application/json', 'x-lab': 'codez' });
+  res.writeHead(code, { 'content-type': 'application/json', 'x-lab': 'borer' });
   res.end(JSON.stringify(body));
 }
 
@@ -24,7 +24,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/') {
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end(`<html><body>
-      <h1>codez lab</h1>
+      <h1>borer lab</h1>
       <ul>
         <li><a href="/profile?id=1">profile</a></li>
         <li><a href="/search?q=alice">search</a></li>
