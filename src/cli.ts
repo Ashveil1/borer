@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { loadConfig } from './config.js';
 import { ScopeGate } from './scope/gate.js';
+import { looksLikeTarget, parseTarget } from './scope/target.js';
 import { startChildProxy, proxyEnv } from './scope/child-proxy.js';
 import { EventLog, newRunId } from './log/events.js';
 import { ArtifactStore } from './context/artifacts.js';
@@ -71,7 +72,13 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   const command = positionals[0] ?? 'chat';
-  const task = values.task ?? positionals.slice(1).join(' ');
+  // the last positional may be the target — it becomes the scope; the rest is task prose
+  let targetArg: string | undefined;
+  const rest = [...positionals.slice(1)];
+  if (rest.length && looksLikeTarget(rest[rest.length - 1]!)) {
+    targetArg = rest.pop()!;
+  }
+  const task = values.task ?? rest.join(' ');
 
   if (values['no-scope'] && values['i-confirm'] !== NO_SCOPE_PHRASE) {
     console.error(
@@ -87,14 +94,24 @@ export async function main(argv: string[]): Promise<number> {
   });
   const profile = cfg.providers[0]!;
 
-  // an interactive session may start without an engagement: the gate then refuses
-  // every network call instead of crashing, and the operator can keep working offline.
-  const unscopedChat = !values.scope && !values['no-scope'] && command === 'chat';
+  // scope resolution order: --scope file > target argument > deny-all
+  const parsedTarget = targetArg ? parseTarget(targetArg) : undefined;
+  if (targetArg && !parsedTarget) {
+    console.error(`invalid target: ${targetArg} — use http://host:port, host:port or host`);
+    return 2;
+  }
+  if (command === 'run' && !parsedTarget && !values.scope && !values['no-scope']) {
+    console.error('usage: codez run "task" <target>   (or --scope <file>)');
+    return 2;
+  }
   const gate = new ScopeGate({
+    inlineScope: parsedTarget?.scope,
     scopePath: values.scope ? resolve(values.workdir, values.scope) : undefined,
     noScopeConfirmed: values['no-scope'] === true,
     confirmedAt: values['no-scope'] ? new Date().toISOString() : undefined,
-    denyAll: unscopedChat ? 'no scope asserted: restart with --scope <file> to test a target' : undefined,
+    denyAll: !values.scope && !parsedTarget && !values['no-scope']
+      ? 'no target: restart with `codez chat <target>` to engage one'
+      : undefined,
     settings: { softStopErrors: cfg.settings.softStopErrors },
   });
 
@@ -110,7 +127,7 @@ export async function main(argv: string[]): Promise<number> {
     contextWindow: profile.contextWindow,
     contextSource: profile.contextSource,
     task,
-    scope: values.scope ?? (values['no-scope'] ? `NO SCOPE confirmed at ${new Date().toISOString()}` : 'none'),
+    scope: values.scope ?? parsedTarget?.label ?? (values['no-scope'] ? `NO SCOPE confirmed at ${new Date().toISOString()}` : 'none'),
     workdir: values.workdir,
     runDir,
   });
@@ -156,8 +173,8 @@ export async function main(argv: string[]): Promise<number> {
   const client = new FallbackClient(cfg.providers, log, (attempt, delay, reason) =>
     renderer.info(`retry ${attempt} in ${Math.round(delay)}ms: ${reason}`),
   );
-  if (unscopedChat) {
-    renderer.warn('no scope asserted — every network call will be refused. run with --scope <file> to hunt a target.');
+  if (!values.scope && !parsedTarget && !values['no-scope']) {
+    renderer.warn('no target — every network call will be refused. start with: codez chat <target>');
   }
   // the session reads deps.ui per turn, so a forwarding proxy lets the TUI take
   // over the line renderer mid-session (chat on a TTY) without rebuilding state
@@ -380,7 +397,7 @@ async function huntQueue(
           new URL('../bin/codez', import.meta.url).pathname,
           'run',
           task,
-          ...(scope ? ['--scope', scope] : []),
+          ...(scope ? ['--scope', scope] : [target]),
           '--workdir',
           workdir,
           '--run-dir',
@@ -406,19 +423,22 @@ function printHelp(): void {
   console.log(`codez — autonomous security testing agent
 
 usage:
-  codez run "task" --scope scope.yaml      hunt autonomously and exit
-  codez chat --scope scope.yaml            interactive session
-  codez run "task" --no-scope --i-confirm="${NO_SCOPE_PHRASE}"
+  codez chat <target>                interactive session scoped to the target
+  codez run "task" <target>          hunt autonomously and exit
+  codez hunt --targets targets.txt   unattended queue, one run per target
+  codez chat                         offline session (network denied)
+
+  <target> is http://host:port, host:port or host — the target you name IS the
+  scope: the gate allows exactly that host and port and logs every request.
+  For multi-host or CIDR engagements use --scope <file> instead.
 
 options:
-  --scope <file>      YAML scope file (default: deny all network)
-  --no-scope          operator confirms there is no scope for this engagement
-  --i-confirm <text>  must equal "${NO_SCOPE_PHRASE}"
-  --workdir <dir>     workspace root (default: cwd)
-  --profile <id>      provider profile from .env
-  --run-dir <name>    reuse or name a run directory
-  --quiet             suppress streaming text
-  --no-reasoning      hide model reasoning
+  --scope <file>       YAML scope file (multi-host / CIDR engagements)
+  --workdir <dir>      workspace root (default: cwd)
+  --profile <id>       provider profile from .env
+  --run-dir <name>     reuse or name a run directory
+  --quiet              suppress streaming text
+  --no-reasoning       hide model reasoning
 `);
 }
 

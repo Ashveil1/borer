@@ -127,6 +127,8 @@ function splitHostPort(value: string): [string, string | undefined] {
 
 export interface GateOptions {
   scopePath?: string;
+  /** scope built in memory (target-as-scope) instead of a YAML file */
+  inlineScope?: ScopeFile;
   /** operator explicitly confirmed there is no scope */
   noScopeConfirmed?: boolean;
   /** interactive session with no engagement: every network call is refused */
@@ -136,13 +138,13 @@ export interface GateOptions {
 }
 
 export class ScopeGate {
-  readonly scope: ScopeFile | null;
+  scope: ScopeFile | null;
   readonly deniedHosts = new Set<string>();
   private includeCidrs: Cidr[] = [];
   private excludeCidrs: Cidr[] = [];
   private hostCounters = new Map<string, number>();
   private requestCount = 0;
-  readonly defaultAggression: Aggression;
+  defaultAggression: Aggression;
   readonly noScope: boolean;
 
   private readonly denyReason?: string;
@@ -150,7 +152,7 @@ export class ScopeGate {
   constructor(opts: GateOptions) {
     this.noScope = opts.noScopeConfirmed === true;
     this.denyReason = opts.denyAll;
-    let parsed: ScopeFile | null = null;
+    let parsed: ScopeFile | null = opts.inlineScope ?? null;
     if (opts.scopePath) {
       const path = resolve(opts.scopePath);
       if (!existsSync(path)) throw new Error(`scope file not found: ${path}`);
