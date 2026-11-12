@@ -20,6 +20,7 @@ export type EventKind =
   | 'usage'
   | 'target.named'
   | 'refusal'
+  | 'memory.write'
   | 'session.snapshot'
   | 'notify'
   | 'nudge';

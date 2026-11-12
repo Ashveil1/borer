@@ -15,6 +15,8 @@ import { bashTool } from './tools/bash.js';
 import { metaTools } from './tools/meta.js';
 import { loadSkills, skillIndex, skillTool } from './tools/skills.js';
 import { loadMcpTools } from './mcp/client.js';
+import { LearningMemory } from './store/learning.js';
+import { learningTools } from './tools/learn.js';
 import { httpTool, netTool, transformTool, diffTool, mutateTool } from './tools/net.js';
 import { verifyTool, reportTool } from './tools/evidence.js';
 import { BackgroundJobs, jobTool } from './tools/jobs.js';
@@ -131,6 +133,11 @@ export async function main(argv: string[]): Promise<number> {
   const skills = loadSkills(values.workdir);
   if (skills.length) tools.register(skillTool(skills));
 
+  // cross-session memory: what worked before, for this agent to build on
+  const memory = new LearningMemory();
+  for (const tool of learningTools(memory)) tools.register(tool);
+  const learned = memory.stats();
+
   // MCP servers from codez.config.yaml — their tools appear as mcp__<server>__<tool>
   const mcpTools = await loadMcpTools(cfg.mcpServers);
   for (const tool of mcpTools.tools) tools.register(tool);
@@ -175,13 +182,18 @@ export async function main(argv: string[]): Promise<number> {
       ui: uiProxy,
       shouldStop: () => existsSync(stopFile) || chatStop.stopped,
       initialMessages: messages,
-      extraInstructions: skillIndex(skills) || undefined,
+      extraInstructions: [skillIndex(skills), memoryBrief(memory, task)].filter(Boolean).join('\n\n') || undefined,
     });
   let session = makeSession(values.resume ? loadMessages(runDir) : undefined);
 
   renderer.info(`run ${runDir}`);
   renderer.info(`proxy ${proxy.url} (child processes are observed); open — nothing is off limits`);
   renderer.info(`${profile.model} · context ${profile.contextWindow} (${profile.contextSource})`);
+  if (learned.experience || learned.techniques || learned.targets) {
+    renderer.info(
+      `memory: ${learned.experience} experiment(s), ${learned.techniques} technique(s), ${learned.targets} host profile(s) — ${learned.confirmed} confirmed`,
+    );
+  }
   if (profile.contextSource === 'fallback') {
     renderer.info('context window unknown — assuming 32768 tokens; set CODEZ_PROVIDER_n_CONTEXT in .env');
   }
@@ -244,6 +256,7 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   } finally {
     for (const conn of mcpTools.connections) conn.close();
+    memory.close();
     await proxy.close();
     await log.close();
   }
@@ -392,6 +405,37 @@ async function tuiChatLoop(
   } finally {
     tui.stop();
   }
+}
+
+
+/**
+ * The memory block for the system prompt: proven techniques, plus anything
+ * already learned about a host this run is likely to touch.
+ */
+function memoryBrief(memory: LearningMemory, task?: string): string {
+  const hint = task ? task.slice(0, 40) : undefined;
+  const parts: string[] = [];
+  const brief = memory.brief(hint);
+  if (brief) parts.push(`<memory>\n${brief}\n</memory>`);
+  if (task) {
+    // if the task names a host, put that host's history in front of the model
+    const hostMatch = /\b([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/i.exec(task);
+    if (hostMatch) {
+      const history = memory.targetHistory(hostMatch[1]!);
+      if (history) {
+        parts.push(
+          `<target-history host="${history.host}" visits="${history.visits}">\n${[
+            history.profile && `stack: ${history.profile}`,
+            history.findings && `already found: ${history.findings}`,
+            history.deadEnds && `do not retry: ${history.deadEnds}`,
+          ]
+            .filter(Boolean)
+            .join('\n')}\n</target-history>`,
+        );
+      }
+    }
+  }
+  return parts.join('\n');
 }
 
 async function runTurn(
