@@ -18,8 +18,8 @@ export type EventKind =
   | 'provider.error'
   | 'provider.retry'
   | 'usage'
-  | 'scope.violation'
-  | 'scope.authorize'
+  | 'target.named'
+  | 'refusal'
   | 'session.snapshot'
   | 'notify'
   | 'nudge';

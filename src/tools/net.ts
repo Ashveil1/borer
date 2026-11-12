@@ -42,7 +42,7 @@ export const httpTool: Tool = {
       const decision = await ctx.gate.check({ url, method });
       if (!decision.ok) {
         ctx.log.append('tool.denied', { tool: 'http', url, method, reason: decision.reason });
-        ctx.log.append('scope.violation', { url, method, reason: decision.reason });
+        ctx.log.append('refusal', { url, method, reason: decision.reason });
         return {
           content: `refused by scope gate: ${decision.reason}\nTarget: ${method} ${url}\nThis is not retryable: the engagement does not cover this target. Report it instead.`,
           isError: true,

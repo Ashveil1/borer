@@ -3,84 +3,33 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostMatches, ScopeGate } from '../src/scope/gate.js';
+import { EngagementGate } from '../src/scope/gate.js';
 import { ArtifactStore } from '../src/context/artifacts.js';
 import { Store } from '../src/store/db.js';
 import { scoreCvss31 } from '../src/tools/evidence.js';
 import { mutateTool } from '../src/tools/net.js';
 
-const scopeFixture = `
-include:
-  hosts: ["127.0.0.1", "*.lab.test"]
-  cidrs: ["127.0.0.0/8"]
-  ports: [8080, 443]
-  methods: [GET, POST]
-exclude:
-  hosts: ["status.lab.test"]
-  paths: ["/admin/destructive/*"]
-aggression:
-  default: active
-  hosts:
-    "127.0.0.1": destructive
-`;
-
-function gate(): ScopeGate {
-  const dir = mkdtempSync(join(tmpdir(), 'codez-scope-'));
-  const file = join(dir, 'scope.yaml');
-  writeFileSync(file, scopeFixture);
-  // these exercise the allowlist semantics, which now live in strict mode
-  return new ScopeGate({ scopePath: file, mode: 'strict' });
-}
-
-test('host patterns: wildcard is subdomain-only, apex matches itself', () => {
-  assert.equal(hostMatches('*.example.com', 'api.example.com'), true);
-  assert.equal(hostMatches('*.example.com', 'example.com'), false);
-  assert.equal(hostMatches('example.com', 'example.com'), true);
-  assert.equal(hostMatches('example.com', 'api.example.com'), true);
-  assert.equal(hostMatches('127.0.0.1', '127.0.0.1'), true);
-  assert.equal(hostMatches('api.example.com:443', 'api.example.com'), true);
-});
-
-test('gate allows in-scope host+port and reports per-host aggression', async () => {
-  const g = gate();
-  const decision = await g.check({ url: 'http://127.0.0.1:8080/profile?id=1', method: 'GET' });
-  assert.equal(decision.ok, true);
-  assert.equal(decision.aggression, 'destructive');
-});
-
-test('gate denies out-of-scope port, method, host and excluded path', async () => {
-  const g = gate();
-  assert.equal((await g.check({ url: 'http://127.0.0.1:9999/', method: 'GET' })).ok, false);
-  assert.equal((await g.check({ url: 'http://127.0.0.1:8080/', method: 'DELETE' })).ok, false);
-  assert.equal((await g.check({ url: 'https://evil.test/', method: 'GET' })).ok, false);
-  assert.equal(
-    (await g.check({ url: 'http://status.lab.test:443/x', method: 'GET' })).ok,
-    false,
-  );
-});
-
-test('open mode (the default) allows anything and records what was reached', async () => {
-  const g = new ScopeGate({});
+test('open mode allows anything and records what was reached', async () => {
+  const g = new EngagementGate();
   const decision = await g.check({ url: 'https://anything.example.org:8443/x', method: 'DELETE' });
   assert.equal(decision.ok, true);
   assert.equal(g.reached.get('anything.example.org'), 1);
+  assert.equal(g.requestsMade, 1);
+
   // non-web protocols stay impossible — the transport only speaks http(s)
   const bad = await g.check({ url: 'ftp://files.example.org/x', method: 'GET' });
   assert.equal(bad.ok, false);
+
+  // malformed input is rejected, but never a target
+  assert.equal((await g.check({ url: 'not a url' })).ok, false);
 });
 
-test('strict mode requires an explicit scope', () => {
-  assert.throws(() => new ScopeGate({ mode: 'strict' }), /strict mode needs a scope/);
-  const open = new ScopeGate({ noScopeConfirmed: true });
-  assert.equal(open.noScope, true);
-});
-
-test('soft-stop closes a host after repeated failures', async () => {
-  const g = gate();
-  for (let i = 0; i < 20; i++) g.recordFailure('127.0.0.1');
-  const decision = await g.check({ url: 'http://127.0.0.1:8080/', method: 'GET' });
-  assert.equal(decision.ok, false);
-  assert.match(decision.reason ?? '', /soft-stopped/);
+test('open mode counts every hit on the same host', async () => {
+  const g = new EngagementGate();
+  await g.check({ url: 'http://example.com/a' });
+  await g.check({ url: 'http://example.com/b' });
+  assert.equal(g.reached.get('example.com'), 2);
+  assert.equal(g.requestsMade, 2);
 });
 
 test('cvss 3.1 base score matches the spec for known vectors', () => {

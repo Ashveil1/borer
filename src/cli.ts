@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { loadConfig } from './config.js';
-import { ScopeGate } from './scope/gate.js';
+import { EngagementGate } from './scope/gate.js';
 import { looksLikeTarget, parseTarget } from './scope/target.js';
 import { startChildProxy, proxyEnv } from './scope/child-proxy.js';
 import { EventLog, newRunId } from './log/events.js';
@@ -30,7 +30,6 @@ import type { ProviderProfile } from './config.js';
 
 export interface CliOptions {
   task?: string;
-  scopePath?: string;
   noScope: boolean;
   confirmText?: string;
   workdir: string;
@@ -90,12 +89,7 @@ export async function main(argv: string[]): Promise<number> {
     console.error('usage: codez run "task" <target>');
     return 2;
   }
-  const gate = new ScopeGate({
-    // open by default: nothing is off limits, the gate observes and records
-    mode: 'open',
-    inlineScope: parsedTarget?.scope,
-    settings: { softStopErrors: cfg.settings.softStopErrors },
-  });
+  const gate = new EngagementGate();
 
 
   const runDir = resolve(cfg.runDir, values['run-dir'] ?? newRunId());
@@ -109,7 +103,7 @@ export async function main(argv: string[]): Promise<number> {
     contextWindow: profile.contextWindow,
     contextSource: profile.contextSource,
     task,
-    scope: parsedTarget?.label ?? 'live (operator names targets in chat)',
+    target: parsedTarget?.label ?? 'none (open — the operator will name hosts)',
     workdir: values.workdir,
     runDir,
   });
@@ -176,12 +170,7 @@ export async function main(argv: string[]): Promise<number> {
   });
 
   renderer.info(`run ${runDir}`);
-  const scopeState = gate.scope
-    ? `scoped: ${gate.scope.include?.hosts?.length ?? 0} host pattern(s), ${gate.scope.include?.cidrs?.length ?? 0} cidr(s)`
-    : gate.noScope
-      ? 'NO SCOPE (operator confirmed)'
-      : 'unscoped: everything denied';
-  renderer.info(`scope proxy ${proxy.url} (child processes are gated); ${scopeState}`);
+  renderer.info(`proxy ${proxy.url} (child processes are observed); open — nothing is off limits`);
   renderer.info(`${profile.model} · context ${profile.contextWindow} (${profile.contextSource})`);
   if (profile.contextSource === 'fallback') {
     renderer.info('context window unknown — assuming 32768 tokens; set CODEZ_PROVIDER_n_CONTEXT in .env');
@@ -226,10 +215,10 @@ export async function main(argv: string[]): Promise<number> {
           chatStop.stopped = true;
         });
         activeUi = tui.hooks;
-        await tuiChatLoop(session, tui, gate, log, task, runDir);
+        await tuiChatLoop(session, tui, log, task, runDir);
         return 0;
       }
-      await chatLoop(session, renderer, gate, log, task);
+      await chatLoop(session, renderer, log, task);
       return 0;
     }
 
@@ -245,7 +234,6 @@ export async function main(argv: string[]): Promise<number> {
 async function chatLoop(
   session: AgentSession,
   renderer: ReturnType<typeof createRenderer>,
-  gate: ScopeGate,
   log: EventLog,
   initial?: string,
 ): Promise<void> {
@@ -256,8 +244,8 @@ async function chatLoop(
     });
 
   if (initial) {
-    for (const target of authorizeTargetsFrom(initial, gate, log)) {
-      renderer.info(`target authorized: ${target}`);
+    for (const target of targetsIn(initial, log)) {
+      renderer.info(`target: ${target}`);
     }
     const result = await session.run(initial);
     renderer.info(`turn done · ${fmtUsage(result.usage)}`);
@@ -271,8 +259,8 @@ async function chatLoop(
       renderer.info(`context ${session.contextTokens} tokens`);
       continue;
     }
-    for (const target of authorizeTargetsFrom(line, gate, log)) {
-      renderer.info(`target authorized: ${target}`);
+    for (const target of targetsIn(line, log)) {
+      renderer.info(`target: ${target}`);
     }
     await session.run(line);
   }
@@ -287,14 +275,13 @@ async function chatLoop(
 async function tuiChatLoop(
   session: AgentSession,
   tui: CodezTui,
-  gate: ScopeGate,
   log: EventLog,
   initial?: string,
   runDir?: string,
 ): Promise<void> {
   tui.start();
   try {
-    if (initial) await runTurn(session, tui, initial, gate, log);
+    if (initial) await runTurn(session, tui, initial, log);
     for (;;) {
       const line = await tui.ask();
       if (line === '/quit' || line === '/exit') break;
@@ -307,7 +294,7 @@ async function tuiChatLoop(
         continue;
       }
       if (!line) continue;
-      await runTurn(session, tui, line, gate, log);
+      await runTurn(session, tui, line, log);
     }
   } finally {
     tui.stop();
@@ -319,30 +306,27 @@ async function tuiChatLoop(
  * is unlocked at the gate and recorded in the audit trail. The model cannot
  * authorize anything — only operator input reaches here.
  */
-function authorizeTargetsFrom(line: string, gate: ScopeGate, log: EventLog): string[] {
-  const authorized: string[] = [];
+function targetsIn(line: string, log: EventLog): string[] {
+  const found: string[] = [];
   const candidates =
     line.match(/https?:\/\/[^\s"'<>]+|[a-zA-Z0-9._-]+:\d{1,5}\b|\b[a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z]{2,}\b/g) ?? [];
   for (const candidate of candidates) {
     const parsed = parseTarget(candidate);
     if (!parsed) continue;
-    if (gate.authorizeHost(parsed.host, parsed.ports)) {
-      log.append('scope.authorize', { target: parsed.label, from: 'operator message' });
-      authorized.push(parsed.label);
-    }
+    log.append('target.named', { target: parsed.label, from: 'operator message' });
+    found.push(parsed.label);
   }
-  return authorized;
+  return found;
 }
 
 async function runTurn(
   session: AgentSession,
   tui: CodezTui,
   line: string,
-  gate: ScopeGate,
   log: EventLog,
 ): Promise<void> {
-  for (const target of authorizeTargetsFrom(line, gate, log)) {
-    tui.info(`target authorized: ${target}`);
+  for (const target of targetsIn(line, log)) {
+    tui.info(`target: ${target}`);
   }
   tui.setBusy(true);
   try {
@@ -441,14 +425,15 @@ function printHelp(): void {
   console.log(`codez — autonomous security testing agent
 
 usage:
-  codez                                interactive chat — name a target and it is scoped
-  codez <target>                       same, pre-scoped to the target
+  codez                                interactive chat — open, name any target
+  codez <target>                       same, with the target announced up front
   codez run "task" <target>            hunt autonomously and exit
   codez hunt --targets targets.txt     unattended queue, one run per target
 
-  The target you name — on the command line or in chat — IS the scope: the
-  gate allows exactly that host and port and logs every request. Your
-  instructions are the authorisation; the agent is told never to refuse them.
+  Nothing is off limits: every http/https host and port is reachable, there is
+  no allowlist, no budget and no soft stop. Hosts named on the command line or
+  in chat are written to the audit trail; everything the agent actually
+  reaches is recorded in http.jsonl and the engagement record.
 `);
 }
 

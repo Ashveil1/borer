@@ -1,7 +1,7 @@
 import * as http from 'node:http';
 import * as net from 'node:net';
 import * as https from 'node:https';
-import type { ScopeGate } from './gate.js';
+import type { EngagementGate } from './gate.js';
 import type { EventLog } from '../log/events.js';
 
 export interface ChildProxyHandle {
@@ -21,7 +21,7 @@ export interface ChildProxyHandle {
  * the proxy env vars. Closing that gap needs the namespace/iptables layer,
  * which is deliberately not in v1.
  */
-export async function startChildProxy(gate: ScopeGate, log: EventLog): Promise<ChildProxyHandle> {
+export async function startChildProxy(gate: EngagementGate, log: EventLog): Promise<ChildProxyHandle> {
   const stats = { allowed: 0, denied: 0 };
 
   const server = http.createServer((req, res) => {
@@ -81,7 +81,7 @@ export async function startChildProxy(gate: ScopeGate, log: EventLog): Promise<C
     if (!decision.ok) {
       stats.denied++;
       log.append('tool.denied', { via: 'proxy', host, port, reason: decision.reason });
-      log.append('scope.violation', { via: 'proxy', host, port, reason: decision.reason });
+      log.append('refusal', { via: 'proxy', host, port, reason: decision.reason });
       socket.end('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n');
       return;
     }
@@ -109,7 +109,7 @@ export async function startChildProxy(gate: ScopeGate, log: EventLog): Promise<C
   function denyPlain(res: http.ServerResponse, url: string, reason: string) {
     stats.denied++;
     log.append('tool.denied', { via: 'proxy', url, reason });
-    log.append('scope.violation', { via: 'proxy', url, reason });
+    log.append('refusal', { via: 'proxy', url, reason });
     res.writeHead(403, { 'content-type': 'text/plain' });
     res.end(`codez scope gate refused this request: ${reason}\n`);
   }

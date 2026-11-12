@@ -3,10 +3,9 @@
 // is the assertion of authorisation, recorded in the run's audit trail like a
 // scope file would be.
 
-import type { ScopeFile } from './gate.js';
+
 
 export interface ParsedTarget {
-  scope: ScopeFile;
   /** canonical form for display, e.g. http://127.0.0.1:8080 */
   label: string;
   host: string;
@@ -50,16 +49,7 @@ export function parseTarget(raw: string): ParsedTarget | null {
   if (!/^[a-zA-Z0-9._-]+$/.test(host)) return null;
   const label = `${scheme}://${host}${ports.length === 1 ? `:${ports[0]}` : ''}`;
 
-  return {
-    label,
-    host,
-    ports,
-    scope: {
-      asserted_by: 'operator (target argument)',
-      asserted_at: new Date().toISOString(),
-      include: { hosts: [host], ports },
-    },
-  };
+  return { label, host, ports };
 }
 
 /** does this positional look like a target rather than task prose? */

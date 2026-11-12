@@ -1,6 +1,6 @@
 import type { JsonSchema, ToolDef } from '../provider/types.js';
 import type { Settings } from '../config.js';
-import type { ScopeGate } from '../scope/gate.js';
+import type { EngagementGate } from '../scope/gate.js';
 import type { EventLog } from '../log/events.js';
 import type { ArtifactStore } from '../context/artifacts.js';
 import type { Store } from '../store/db.js';
@@ -8,7 +8,7 @@ import type { Store } from '../store/db.js';
 export interface ToolContext {
   runDir: string;
   workdir: string;
-  gate: ScopeGate;
+  gate: EngagementGate;
   log: EventLog;
   artifacts: ArtifactStore;
   store: Store;

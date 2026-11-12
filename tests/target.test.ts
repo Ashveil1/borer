@@ -8,8 +8,6 @@ test('target: full URL with port locks host and port', () => {
   assert.equal(t.host, '127.0.0.1');
   assert.deepEqual(t.ports, [8080]);
   assert.equal(t.label, 'http://127.0.0.1:8080');
-  assert.deepEqual(t.scope.include, { hosts: ['127.0.0.1'], ports: [8080] });
-  assert.equal(t.scope.asserted_by, 'operator (target argument)');
 });
 
 test('target: https URL defaults to port 443', () => {
