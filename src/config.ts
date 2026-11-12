@@ -1,5 +1,8 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { homedir } from 'node:os';
+import YAML from 'yaml';
+import type { McpServerConfig } from './mcp/client.js';
 
 export type ApiKind = 'chat' | 'responses';
 
@@ -47,6 +50,8 @@ export interface AppConfig {
   settings: Settings;
   runDir: string;
   envPath: string;
+  /** MCP servers to attach; empty when none are configured */
+  mcpServers: McpServerConfig[];
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -227,7 +232,38 @@ export function loadConfig(opts: LoadOptions = {}): AppConfig {
     settings,
     runDir: resolve(cwd, 'runs'),
     envPath,
+    mcpServers: parseMcpServers(cwd),
   };
+}
+
+/**
+ * MCP servers from codez.config.yaml (or .codez/config.yaml):
+ *
+ *   mcp:
+ *     servers:
+ *       - name: fs
+ *         command: npx
+ *         args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+ */
+function parseMcpServers(cwd: string): McpServerConfig[] {
+  const candidates = [
+    resolve(cwd, 'codez.config.yaml'),
+    resolve(cwd, '.codez', 'config.yaml'),
+    resolve(homedir(), '.config', 'codez', 'config.yaml'),
+  ];
+  for (const path of candidates) {
+    if (!existsSync(path)) continue;
+    try {
+      const parsed = YAML.parse(readFileSync(path, 'utf8')) as {
+        mcp?: { servers?: McpServerConfig[] };
+      };
+      const servers = parsed?.mcp?.servers;
+      if (Array.isArray(servers)) return servers.filter((s) => s && typeof s.name === 'string');
+    } catch {
+      // a broken config file must not stop the session
+    }
+  }
+  return [];
 }
 
 function parseSettingsFile(cwd: string): Partial<Settings> {

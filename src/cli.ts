@@ -14,6 +14,8 @@ import { ToolRegistry, type ToolContext } from './tools/registry.js';
 import { fsTools } from './tools/fs.js';
 import { bashTool } from './tools/bash.js';
 import { metaTools } from './tools/meta.js';
+import { loadSkills, skillIndex, skillTool } from './tools/skills.js';
+import { loadMcpTools } from './mcp/client.js';
 import { httpTool, netTool, transformTool, diffTool, mutateTool } from './tools/net.js';
 import { verifyTool, reportTool } from './tools/evidence.js';
 import { BackgroundJobs, jobTool } from './tools/jobs.js';
@@ -114,6 +116,7 @@ export async function main(argv: string[]): Promise<number> {
 
   const jobs = new BackgroundJobs(runDir, store, log, values.workdir);
 
+  const renderer = createRenderer({ quiet: values.quiet, showReasoning: cfg.settings.showReasoning });
   const tools = new ToolRegistry([
     ...fsTools,
     bashTool,
@@ -128,6 +131,16 @@ export async function main(argv: string[]): Promise<number> {
     reportTool,
     ...metaTools,
   ]);
+
+  // skills: index in the prompt, bodies on demand
+  const skills = loadSkills(values.workdir);
+  if (skills.length) tools.register(skillTool(skills));
+
+  // MCP servers from codez.config.yaml — their tools appear as mcp__<server>__<tool>
+  const mcpTools = await loadMcpTools(cfg.mcpServers);
+  for (const tool of mcpTools.tools) tools.register(tool);
+  for (const error of mcpTools.errors) renderer.warn(`mcp server failed: ${error}`);
+  if (mcpTools.tools.length) renderer.info(`mcp: ${mcpTools.tools.length} tool(s) from ${cfg.mcpServers.length} server(s)`);
 
   const abort = new AbortController();
   const stopFile = resolve(runDir, 'STOP');
@@ -144,7 +157,6 @@ export async function main(argv: string[]): Promise<number> {
     jobs,
   };
 
-  const renderer = createRenderer({ quiet: values.quiet, showReasoning: cfg.settings.showReasoning });
   await applyModelCatalogue(cfg.providers, renderer);
   const client = new FallbackClient(cfg.providers, log, (attempt, delay, reason) =>
     renderer.info(`retry ${attempt} in ${Math.round(delay)}ms: ${reason}`),
@@ -167,6 +179,7 @@ export async function main(argv: string[]): Promise<number> {
     ui: uiProxy,
     shouldStop: () => existsSync(stopFile) || chatStop.stopped,
     initialMessages: values.resume ? loadMessages(runDir) : undefined,
+    extraInstructions: skillIndex(skills) || undefined,
   });
 
   renderer.info(`run ${runDir}`);
@@ -226,6 +239,7 @@ export async function main(argv: string[]): Promise<number> {
     printHelp();
     return 2;
   } finally {
+    for (const conn of mcpTools.connections) conn.close();
     await proxy.close();
     await log.close();
   }
