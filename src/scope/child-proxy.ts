@@ -129,6 +129,11 @@ export async function startChildProxy(gate: ScopeGate, log: EventLog): Promise<C
 
 /** env vars that make curl/wget/python/node/git honour the scope gate */
 export function proxyEnv(url: string): Record<string, string> {
+  // No loopback exemption: the target itself is often 127.0.0.1 (labs, local
+  // services, SSRF testing). Exempting loopback would let shell traffic to the
+  // target bypass the gate and the audit entirely — the exact hole this proxy
+  // exists to close. The provider client runs in the parent process and does
+  // not read these vars (undici ignores proxy env), so nothing breaks.
   return {
     HTTP_PROXY: url,
     HTTPS_PROXY: url,
@@ -136,7 +141,5 @@ export function proxyEnv(url: string): Record<string, string> {
     http_proxy: url,
     https_proxy: url,
     all_proxy: url,
-    NO_PROXY: '127.0.0.1,localhost,::1',
-    no_proxy: '127.0.0.1,localhost,::1',
   };
 }
