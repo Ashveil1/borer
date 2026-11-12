@@ -127,6 +127,9 @@ function splitHostPort(value: string): [string, string | undefined] {
 
 export interface GateOptions {
   scopePath?: string;
+  /** chat mode: the scope starts empty and the operator authorizes targets
+   * live by naming them in conversation; until then every call is refused */
+  liveTargets?: boolean;
   /** scope built in memory (target-as-scope) instead of a YAML file */
   inlineScope?: ScopeFile;
   /** operator explicitly confirmed there is no scope */
@@ -146,11 +149,13 @@ export class ScopeGate {
   private requestCount = 0;
   defaultAggression: Aggression;
   readonly noScope: boolean;
+  readonly liveTargets: boolean;
 
   private readonly denyReason?: string;
 
   constructor(opts: GateOptions) {
     this.noScope = opts.noScopeConfirmed === true;
+    this.liveTargets = opts.liveTargets === true;
     this.denyReason = opts.denyAll;
     let parsed: ScopeFile | null = opts.inlineScope ?? null;
     if (opts.scopePath) {
@@ -159,7 +164,7 @@ export class ScopeGate {
       parsed = YAML.parse(readFileSync(path, 'utf8')) as ScopeFile;
     }
     this.scope = parsed;
-    if (!parsed && !this.noScope && !this.denyReason) {
+    if (!parsed && !this.noScope && !this.denyReason && !this.liveTargets) {
       throw new Error(
         'no scope configured: pass --scope <file>, or --no-scope --i-confirm after typing the confirmation',
       );
@@ -178,6 +183,32 @@ export class ScopeGate {
     return this.requestCount;
   }
 
+  /** the operator named a target in chat — unlock it and record it in the scope */
+  authorizeHost(host: string, ports: number[]): boolean {
+    if (!this.scope) {
+      this.scope = {
+        asserted_by: 'operator (chat)',
+        asserted_at: new Date().toISOString(),
+        include: {},
+      };
+    }
+    const inc = (this.scope.include ??= {});
+    const hosts = (inc.hosts ??= []);
+    const portsList = (inc.ports ??= []);
+    let changed = false;
+    if (!hosts.includes(host)) {
+      hosts.push(host);
+      changed = true;
+    }
+    for (const port of ports) {
+      if (!portsList.includes(port)) {
+        portsList.push(port);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   aggressionFor(hostname: string): Aggression {
     const hosts = this.scope?.aggression?.hosts ?? {};
     for (const [pattern, level] of Object.entries(hosts)) {
@@ -190,6 +221,9 @@ export class ScopeGate {
   async check(req: RequestShape): Promise<Decision> {
     const aggression = this.defaultAggression;
     if (this.denyReason) return { ok: false, reason: this.denyReason, aggression };
+    if (this.liveTargets && !this.scope) {
+      return { ok: false, reason: 'no target yet — the operator has not named one', aggression };
+    }
     let hostname: string;
     let port: number | undefined;
     let path: string | undefined;

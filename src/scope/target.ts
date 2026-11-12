@@ -27,7 +27,8 @@ export function parseTarget(raw: string): ParsedTarget | null {
   const urlMatch = /^(https?):\/\/(.+)$/i.exec(input);
   if (urlMatch) {
     scheme = urlMatch[1]!.toLowerCase();
-    hostPort = urlMatch[2]!;
+    // drop path/query/fragment — the scope is the host and port, not the path
+    hostPort = urlMatch[2]!.split(/[/?#]/)[0]!;
   }
 
   let host = hostPort;

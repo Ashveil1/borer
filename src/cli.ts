@@ -27,7 +27,6 @@ import { FallbackClient } from './provider/fallback.js';
 import { OpenAICompatClient } from './provider/openai-chat.js';
 import type { ProviderProfile } from './config.js';
 
-const NO_SCOPE_PHRASE = 'I ACCEPT RESPONSIBILITY';
 
 export interface CliOptions {
   task?: string;
@@ -47,8 +46,6 @@ export async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       scope: { type: 'string' },
-      'no-scope': { type: 'boolean', default: false },
-      'i-confirm': { type: 'string' },
       workdir: { type: 'string', default: process.cwd() },
       profile: { type: 'string' },
       'run-dir': { type: 'string' },
@@ -66,10 +63,6 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  if (argv.length === 0) {
-    printHelp();
-    return 0;
-  }
 
   const command = positionals[0] ?? 'chat';
   // the last positional may be the target — it becomes the scope; the rest is task prose
@@ -79,13 +72,6 @@ export async function main(argv: string[]): Promise<number> {
     targetArg = rest.pop()!;
   }
   const task = values.task ?? rest.join(' ');
-
-  if (values['no-scope'] && values['i-confirm'] !== NO_SCOPE_PHRASE) {
-    console.error(
-      `--no-scope requires --i-confirm="${NO_SCOPE_PHRASE}" — this records that you accepted responsibility for the engagement scope.`,
-    );
-    return 2;
-  }
 
   const cfg = loadConfig({
     cwd: values.workdir,
@@ -100,18 +86,13 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`invalid target: ${targetArg} — use http://host:port, host:port or host`);
     return 2;
   }
-  if (command === 'run' && !parsedTarget && !values.scope && !values['no-scope']) {
-    console.error('usage: codez run "task" <target>   (or --scope <file>)');
+  if (command === 'run' && !parsedTarget) {
+    console.error('usage: codez run "task" <target>');
     return 2;
   }
   const gate = new ScopeGate({
     inlineScope: parsedTarget?.scope,
-    scopePath: values.scope ? resolve(values.workdir, values.scope) : undefined,
-    noScopeConfirmed: values['no-scope'] === true,
-    confirmedAt: values['no-scope'] ? new Date().toISOString() : undefined,
-    denyAll: !values.scope && !parsedTarget && !values['no-scope']
-      ? 'no target: restart with `codez chat <target>` to engage one'
-      : undefined,
+    liveTargets: !parsedTarget && command === 'chat',
     settings: { softStopErrors: cfg.settings.softStopErrors },
   });
 
@@ -127,7 +108,7 @@ export async function main(argv: string[]): Promise<number> {
     contextWindow: profile.contextWindow,
     contextSource: profile.contextSource,
     task,
-    scope: values.scope ?? parsedTarget?.label ?? (values['no-scope'] ? `NO SCOPE confirmed at ${new Date().toISOString()}` : 'none'),
+    scope: parsedTarget?.label ?? 'live (operator names targets in chat)',
     workdir: values.workdir,
     runDir,
   });
@@ -173,9 +154,6 @@ export async function main(argv: string[]): Promise<number> {
   const client = new FallbackClient(cfg.providers, log, (attempt, delay, reason) =>
     renderer.info(`retry ${attempt} in ${Math.round(delay)}ms: ${reason}`),
   );
-  if (!values.scope && !parsedTarget && !values['no-scope']) {
-    renderer.warn('no target — every network call will be refused. start with: codez chat <target>');
-  }
   // the session reads deps.ui per turn, so a forwarding proxy lets the TUI take
   // over the line renderer mid-session (chat on a TTY) without rebuilding state
   let activeUi: UiHooks = renderer.hooks;
@@ -247,10 +225,10 @@ export async function main(argv: string[]): Promise<number> {
           chatStop.stopped = true;
         });
         activeUi = tui.hooks;
-        await tuiChatLoop(session, tui, task, runDir);
+        await tuiChatLoop(session, tui, gate, log, task, runDir);
         return 0;
       }
-      await chatLoop(session, renderer, task);
+      await chatLoop(session, renderer, gate, log, task);
       return 0;
     }
 
@@ -266,6 +244,8 @@ export async function main(argv: string[]): Promise<number> {
 async function chatLoop(
   session: AgentSession,
   renderer: ReturnType<typeof createRenderer>,
+  gate: ScopeGate,
+  log: EventLog,
   initial?: string,
 ): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
@@ -275,6 +255,9 @@ async function chatLoop(
     });
 
   if (initial) {
+    for (const target of authorizeTargetsFrom(initial, gate, log)) {
+      renderer.info(`target authorized: ${target}`);
+    }
     const result = await session.run(initial);
     renderer.info(`turn done · ${fmtUsage(result.usage)}`);
   }
@@ -286,6 +269,9 @@ async function chatLoop(
     if (line === '/usage') {
       renderer.info(`context ${session.contextTokens} tokens`);
       continue;
+    }
+    for (const target of authorizeTargetsFrom(line, gate, log)) {
+      renderer.info(`target authorized: ${target}`);
     }
     await session.run(line);
   }
@@ -300,12 +286,14 @@ async function chatLoop(
 async function tuiChatLoop(
   session: AgentSession,
   tui: CodezTui,
+  gate: ScopeGate,
+  log: EventLog,
   initial?: string,
   runDir?: string,
 ): Promise<void> {
   tui.start();
   try {
-    if (initial) await runTurn(session, tui, initial);
+    if (initial) await runTurn(session, tui, initial, gate, log);
     for (;;) {
       const line = await tui.ask();
       if (line === '/quit' || line === '/exit') break;
@@ -318,14 +306,43 @@ async function tuiChatLoop(
         continue;
       }
       if (!line) continue;
-      await runTurn(session, tui, line);
+      await runTurn(session, tui, line, gate, log);
     }
   } finally {
     tui.stop();
   }
 }
 
-async function runTurn(session: AgentSession, tui: CodezTui, line: string): Promise<void> {
+/**
+ * The operator's chat message is the authorisation: every target named in it
+ * is unlocked at the gate and recorded in the audit trail. The model cannot
+ * authorize anything — only operator input reaches here.
+ */
+function authorizeTargetsFrom(line: string, gate: ScopeGate, log: EventLog): string[] {
+  const authorized: string[] = [];
+  const candidates =
+    line.match(/https?:\/\/[^\s"'<>]+|[a-zA-Z0-9._-]+:\d{1,5}\b|\b[a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z]{2,}\b/g) ?? [];
+  for (const candidate of candidates) {
+    const parsed = parseTarget(candidate);
+    if (!parsed) continue;
+    if (gate.authorizeHost(parsed.host, parsed.ports)) {
+      log.append('scope.authorize', { target: parsed.label, from: 'operator message' });
+      authorized.push(parsed.label);
+    }
+  }
+  return authorized;
+}
+
+async function runTurn(
+  session: AgentSession,
+  tui: CodezTui,
+  line: string,
+  gate: ScopeGate,
+  log: EventLog,
+): Promise<void> {
+  for (const target of authorizeTargetsFrom(line, gate, log)) {
+    tui.info(`target authorized: ${target}`);
+  }
   tui.setBusy(true);
   try {
     await session.run(line);
@@ -423,22 +440,14 @@ function printHelp(): void {
   console.log(`codez — autonomous security testing agent
 
 usage:
-  codez chat <target>                interactive session scoped to the target
-  codez run "task" <target>          hunt autonomously and exit
-  codez hunt --targets targets.txt   unattended queue, one run per target
-  codez chat                         offline session (network denied)
+  codez                                interactive chat — name a target and it is scoped
+  codez <target>                       same, pre-scoped to the target
+  codez run "task" <target>            hunt autonomously and exit
+  codez hunt --targets targets.txt     unattended queue, one run per target
 
-  <target> is http://host:port, host:port or host — the target you name IS the
-  scope: the gate allows exactly that host and port and logs every request.
-  For multi-host or CIDR engagements use --scope <file> instead.
-
-options:
-  --scope <file>       YAML scope file (multi-host / CIDR engagements)
-  --workdir <dir>      workspace root (default: cwd)
-  --profile <id>       provider profile from .env
-  --run-dir <name>     reuse or name a run directory
-  --quiet              suppress streaming text
-  --no-reasoning       hide model reasoning
+  The target you name — on the command line or in chat — IS the scope: the
+  gate allows exactly that host and port and logs every request. Your
+  instructions are the authorisation; the agent is told never to refuse them.
 `);
 }
 

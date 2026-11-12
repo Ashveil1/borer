@@ -19,6 +19,7 @@ export type EventKind =
   | 'provider.retry'
   | 'usage'
   | 'scope.violation'
+  | 'scope.authorize'
   | 'session.snapshot'
   | 'notify'
   | 'nudge';
