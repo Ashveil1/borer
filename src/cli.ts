@@ -269,7 +269,7 @@ async function chatLoop(
   }
 
   for (;;) {
-    const line = (await ask('\ncodez> ')).trim();
+    const line = (await ask('> ')).trim();
     if (!line) continue;
     if (line === '/quit' || line === '/exit') break;
     if (line === '/usage') {
@@ -294,7 +294,7 @@ async function tuiChatLoop(
 ): Promise<void> {
   tui.start();
   try {
-    tui.info(`${runDir ? `run ${runDir} · ` : ''}type a message, /help for commands`);
+    tui.info('type a message, /help for commands');
     if (initial) await runTurn(session, tui, initial);
     for (;;) {
       const line = await tui.ask();

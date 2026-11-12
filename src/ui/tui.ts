@@ -235,7 +235,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
 
     const status = statusLine();
     const queued = queue.length ? ` ${c.grey}[+${queue.length} queued]${c.reset}` : '';
-    const promptText = `codez> ${inputBuf.slice(0, cursor)}${c.reverse} ${c.reset}${inputBuf.slice(cursor)}${queued}`;
+    const promptText = `> ${inputBuf.slice(0, cursor)}${c.reverse} ${c.reset}${inputBuf.slice(cursor)}${queued}`;
     const input = truncate(promptText, cols - 1);
 
     process.stdout.write(
