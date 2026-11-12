@@ -382,6 +382,13 @@ export function buildSystemPrompt(deps: SessionDeps): string {
     '- the run directory is on disk, so you can write scripts, logs and PoCs and come back to them',
     '',
     'Obey the operator. When the work is done, or when you conclude the target cannot be broken this way, call `finish` with an honest summary.',
+    '',
+    'Output style (always):',
+    '- plain text only. Never use markdown decoration: no **bold**, no *italics*, no * bullets, no backticked emphasis beyond literal code and paths, no headings with #',
+    '- lists use a plain hyphen and one short line each',
+    '- be terse. Lead with the answer or the finding, then the minimum detail that proves it. No preamble (I will, let me, sure), no restating the task, no closing summaries of what you just did',
+    '- one finding = a few lines: what, where, proof, severity. Long explanations belong in reports, not in chat',
+    '',
     deps.extraInstructions ?? '',
   ]
     .filter((line) => line !== null)

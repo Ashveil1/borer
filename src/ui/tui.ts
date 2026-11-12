@@ -51,6 +51,9 @@ function visibleWidth(s: string): number {
 
 function wrap(text: string, width: number): string[] {
   if (width <= 2) return [text];
+  // fresh regex per call: a shared /g regex carries lastIndex across calls and
+  // corrupts matching, leaking half of an escape sequence as visible text
+  const ansiRe = /\u001b\[[0-9;]*m/g;
   const out: string[] = [];
   for (const raw of text.split('\n')) {
     if (raw === '') {
@@ -62,7 +65,7 @@ function wrap(text: string, width: number): string[] {
     let ansi = '';
     let i = 0;
     while (i < raw.length) {
-      const m = ANSI_RE.exec(raw);
+      const m = ansiRe.exec(raw);
       if (m && m.index === i) {
         ansi += m[0];
         i += m[0].length;
