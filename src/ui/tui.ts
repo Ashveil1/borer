@@ -394,7 +394,19 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
           i += 3;
           continue;
         }
-        i++;
+        // unknown control sequence: swallow the whole CSI/SS3 sequence so its
+        // parameters are never typed into the input line
+        if (s[i + 1] === '[') {
+          const match = /^\x1b\[[0-9;?]*[ -/]*[@-~]/.exec(s.slice(i));
+          if (match) {
+            i += match[0].length;
+            continue;
+          }
+          // CSI still arriving: hold it for the next chunk
+          carry = s.slice(i);
+          return;
+        }
+        i += s[i + 1] === 'O' ? 3 : 1;
         continue;
       }
       if (ch >= ' ') insert(ch);
