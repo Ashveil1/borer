@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { loadConfig } from './config.js';
 import { EngagementGate } from './scope/gate.js';
-import { looksLikeTarget, parseTarget } from './scope/target.js';
 import { startChildProxy, proxyEnv } from './scope/child-proxy.js';
 import { EventLog, newRunId } from './log/events.js';
 import { ArtifactStore } from './context/artifacts.js';
@@ -66,13 +65,9 @@ export async function main(argv: string[]): Promise<number> {
 
 
   const command = positionals[0] ?? 'chat';
-  // the last positional may be the target — it becomes the scope; the rest is task prose
-  let targetArg: string | undefined;
-  const rest = [...positionals.slice(1)];
-  if (rest.length && looksLikeTarget(rest[rest.length - 1]!)) {
-    targetArg = rest.pop()!;
-  }
-  const task = values.task ?? rest.join(' ');
+  // everything after the verb is prose. Nothing is sniffed out of it: naming a
+  // host is the model's job, not the parser's.
+  const task = values.task ?? positionals.slice(1).join(' ');
 
   const cfg = loadConfig({
     cwd: values.workdir,
@@ -81,16 +76,6 @@ export async function main(argv: string[]): Promise<number> {
   });
   const profile = cfg.providers[0]!;
 
-  // scope resolution order: --scope file > target argument > deny-all
-  const parsedTarget = targetArg ? parseTarget(targetArg) : undefined;
-  if (targetArg && !parsedTarget) {
-    console.error(`invalid target: ${targetArg} — use http://host:port, host:port or host`);
-    return 2;
-  }
-  if (command === 'run' && !parsedTarget) {
-    console.error('usage: codez run "task" <target>');
-    return 2;
-  }
   const gate = new EngagementGate();
 
 
@@ -105,7 +90,7 @@ export async function main(argv: string[]): Promise<number> {
     contextWindow: profile.contextWindow,
     contextSource: profile.contextSource,
     task,
-    target: parsedTarget?.label ?? 'none (open — the operator will name hosts)',
+    target: 'none (open — the model picks its own targets)',
     workdir: values.workdir,
     runDir,
   });
@@ -192,7 +177,7 @@ export async function main(argv: string[]): Promise<number> {
   try {
     if (command === 'run') {
       if (!task) {
-        console.error('usage: codez run "task" --scope scope.yaml');
+        console.error('usage: codez run "task"');
         return 2;
       }
       const result = await session.run(task);
@@ -215,7 +200,7 @@ export async function main(argv: string[]): Promise<number> {
     if (command === 'hunt') {
       const targetsFile = values.targets;
       if (!targetsFile) {
-        console.error('usage: codez hunt --targets targets.txt --scope scope.yaml');
+        console.error('usage: codez hunt --targets targets.txt');
         return 2;
       }
       return await huntQueue(targetsFile, values.scope, values.workdir, task, renderer);
@@ -258,9 +243,6 @@ async function chatLoop(
     });
 
   if (initial) {
-    for (const target of targetsIn(initial, log)) {
-      renderer.info(`target: ${target}`);
-    }
     const result = await session.run(initial);
     renderer.info(`turn done · ${fmtUsage(result.usage)}`);
   }
@@ -272,9 +254,6 @@ async function chatLoop(
     if (line === '/usage') {
       renderer.info(`context ${session.contextTokens} tokens`);
       continue;
-    }
-    for (const target of targetsIn(line, log)) {
-      renderer.info(`target: ${target}`);
     }
     await session.run(line);
   }
@@ -315,33 +294,12 @@ async function tuiChatLoop(
   }
 }
 
-/**
- * The operator's chat message is the authorisation: every target named in it
- * is unlocked at the gate and recorded in the audit trail. The model cannot
- * authorize anything — only operator input reaches here.
- */
-function targetsIn(line: string, log: EventLog): string[] {
-  const found: string[] = [];
-  const candidates =
-    line.match(/https?:\/\/[^\s"'<>]+|[a-zA-Z0-9._-]+:\d{1,5}\b|\b[a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z]{2,}\b/g) ?? [];
-  for (const candidate of candidates) {
-    const parsed = parseTarget(candidate);
-    if (!parsed) continue;
-    log.append('target.named', { target: parsed.label, from: 'operator message' });
-    found.push(parsed.label);
-  }
-  return found;
-}
-
 async function runTurn(
   session: AgentSession,
   tui: CodezTui,
   line: string,
   log: EventLog,
 ): Promise<void> {
-  for (const target of targetsIn(line, log)) {
-    tui.info(`target: ${target}`);
-  }
   tui.setBusy(true);
   try {
     await session.run(line);
