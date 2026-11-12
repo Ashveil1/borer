@@ -95,11 +95,6 @@ function truncate(s: string, max: number): string {
   return visibleWidth(s) <= max ? s : s.slice(0, Math.max(0, max - 1)) + '…';
 }
 
-export interface TuiStats {
-  left?: string;
-  right?: string;
-}
-
 export interface CodezTui {
   start(): void;
   stop(): void;
@@ -108,8 +103,6 @@ export interface CodezTui {
   warn(text: string): void;
   /** resolve with the next submitted input line */
   ask(): Promise<string>;
-  /** extra status-bar text, recomputed on every repaint */
-  setStats(fn: () => TuiStats): void;
   /** show the working/idle pill */
   setBusy(busy: boolean): void;
   /** callback fired when the user presses Ctrl-C during generation */
@@ -125,8 +118,6 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
   let scrollOffset = 0; // 0 = follow tail
   let busy = false;
   let turn = 0;
-  let usageText = '';
-  let statsFn: () => TuiStats = () => ({});
   let interrupt: (() => void) | null = null;
   let lastCtrlC = 0;
 
@@ -198,23 +189,6 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     }
   }
 
-  function statusLine(): string {
-    const s = statsFn();
-    const state = busy ? `${c.yellow}working${c.reset}` : `${c.green}idle${c.reset}`;
-    const left = [state, c.grey + truncate(opts.model, 24) + c.reset]
-      .concat(s.left ? [s.left] : [])
-      .join(` ${c.grey}·${c.reset} `);
-    const right = [usageText, s.right].filter(Boolean).join('  ');
-    const avail = Math.max(10, cols - 1 - visibleWidth(right) - 2);
-    let leftText = left;
-    if (visibleWidth(leftText) > avail) {
-      // drop the scope text first, then hard-truncate to the state word
-      leftText = state;
-    }
-    const pad = ' '.repeat(Math.max(1, cols - 1 - visibleWidth(leftText) - visibleWidth(right)));
-    return `${leftText}${pad}${right}`;
-  }
-
   function repaint(force = false): void {
     if (!tty) return;
     if (!force && repaintTimer) return;
@@ -225,7 +199,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
       }, 33);
       return;
     }
-    const transcriptRows = Math.max(1, rows - 2);
+    const transcriptRows = Math.max(1, rows - 1);
     const all: string[] = [];
     for (const e of entries) all.push(...entryLines(e));
 
@@ -233,7 +207,6 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     let view = all.slice(start, start + transcriptRows);
     while (view.length < transcriptRows) view.unshift('');
 
-    const status = statusLine();
     const queued = queue.length ? ` ${c.grey}[+${queue.length} queued]${c.reset}` : '';
     const promptText = `> ${inputBuf.slice(0, cursor)}${c.reverse} ${c.reset}${inputBuf.slice(cursor)}${queued}`;
     const input = truncate(promptText, cols - 1);
@@ -241,8 +214,6 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     process.stdout.write(
       `${ESC}H${ESC}2J` +
         view.join('\r\n') +
-        '\r\n' +
-        status +
         '\r\n' +
         input +
         `${ESC}?25${busy ? 'l' : 'h'}`,
@@ -471,11 +442,6 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
       scrollOffset = 0;
       scheduleRepaint();
     },
-    onUsage(usage, totals, contextTokens) {
-      const cache = usage.promptTokens > 0 ? Math.round((usage.cachedTokens / usage.promptTokens) * 100) : 0;
-      usageText = `tok ${totals.totalTokens} · ctx ${contextTokens} (${cache}% cached)`;
-      scheduleRepaint();
-    },
     onInfo(text) {
       if (text) push('warn', text);
     },
@@ -502,10 +468,6 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
         askResolve = resolve;
         repaint(true);
       });
-    },
-    setStats(fn) {
-      statsFn = fn;
-      scheduleRepaint();
     },
     setBusy(b) {
       busy = b;

@@ -226,12 +226,6 @@ export async function main(argv: string[]): Promise<number> {
     if (command === 'chat') {
       if (process.stdout.isTTY && process.stdin.isTTY && !values.quiet) {
         const tui = createTui({ model: profile.model, runDir });
-        tui.setStats(() => {
-          return {
-            left: scopeState,
-            right: `req ${log.http.allowed}✓ ${log.http.denied}✗`,
-          };
-        });
         tui.onInterrupt(() => {
           chatStop.stopped = true;
         });
@@ -294,7 +288,6 @@ async function tuiChatLoop(
 ): Promise<void> {
   tui.start();
   try {
-    tui.info('type a message, /help for commands');
     if (initial) await runTurn(session, tui, initial);
     for (;;) {
       const line = await tui.ask();
