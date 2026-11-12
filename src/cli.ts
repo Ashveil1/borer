@@ -20,6 +20,8 @@ import { sessionTool, loadMessages } from './tools/session.js';
 import { AgentSession } from './session/loop.js';
 import { notify, notifyConfigFromEnv } from './runner/notify.js';
 import { createRenderer } from './ui/render.js';
+import { createTui, type CodezTui } from './ui/tui.js';
+import type { UiHooks } from './session/loop.js';
 import { FallbackClient } from './provider/fallback.js';
 import { OpenAICompatClient } from './provider/openai-chat.js';
 import type { ProviderProfile } from './config.js';
@@ -157,6 +159,13 @@ export async function main(argv: string[]): Promise<number> {
   if (unscopedChat) {
     renderer.warn('no scope asserted — every network call will be refused. run with --scope <file> to hunt a target.');
   }
+  // the session reads deps.ui per turn, so a forwarding proxy lets the TUI take
+  // over the line renderer mid-session (chat on a TTY) without rebuilding state
+  let activeUi: UiHooks = renderer.hooks;
+  const uiProxy: UiHooks = new Proxy({} as UiHooks, {
+    get: (_, key) => (activeUi as Record<string, unknown>)[key as string],
+  });
+  const chatStop = { stopped: false };
   const session = new AgentSession({
     profile,
     client: client as never,
@@ -165,8 +174,8 @@ export async function main(argv: string[]): Promise<number> {
     ctx,
     settings: cfg.settings,
     log,
-    ui: renderer.hooks,
-    shouldStop: () => existsSync(stopFile),
+    ui: uiProxy,
+    shouldStop: () => existsSync(stopFile) || chatStop.stopped,
     initialMessages: values.resume ? loadMessages(runDir) : undefined,
   });
 
@@ -215,6 +224,21 @@ export async function main(argv: string[]): Promise<number> {
     }
 
     if (command === 'chat') {
+      if (process.stdout.isTTY && process.stdin.isTTY && !values.quiet) {
+        const tui = createTui({ model: profile.model, runDir });
+        tui.setStats(() => {
+          return {
+            left: scopeState,
+            right: `req ${log.http.allowed}✓ ${log.http.denied}✗`,
+          };
+        });
+        tui.onInterrupt(() => {
+          chatStop.stopped = true;
+        });
+        activeUi = tui.hooks;
+        await tuiChatLoop(session, tui, task, runDir);
+        return 0;
+      }
       await chatLoop(session, renderer, task);
       return 0;
     }
@@ -255,6 +279,51 @@ async function chatLoop(
     await session.run(line);
   }
   rl.close();
+}
+
+/**
+ * Interactive chat on the full-screen TUI. Same command surface as the line
+ * loop (/quit, /usage) plus /help; session errors are shown in the transcript
+ * instead of tearing the screen down.
+ */
+async function tuiChatLoop(
+  session: AgentSession,
+  tui: CodezTui,
+  initial?: string,
+  runDir?: string,
+): Promise<void> {
+  tui.start();
+  try {
+    tui.info(`${runDir ? `run ${runDir} · ` : ''}type a message, /help for commands`);
+    if (initial) await runTurn(session, tui, initial);
+    for (;;) {
+      const line = await tui.ask();
+      if (line === '/quit' || line === '/exit') break;
+      if (line === '/usage') {
+        tui.info(`context ${session.contextTokens} tokens`);
+        continue;
+      }
+      if (line === '/help') {
+        tui.info('commands: /usage · /help · /quit — Ctrl-C interrupts, twice quits, PgUp/PgDn scrolls');
+        continue;
+      }
+      if (!line) continue;
+      await runTurn(session, tui, line);
+    }
+  } finally {
+    tui.stop();
+  }
+}
+
+async function runTurn(session: AgentSession, tui: CodezTui, line: string): Promise<void> {
+  tui.setBusy(true);
+  try {
+    await session.run(line);
+  } catch (err) {
+    tui.warn(`turn failed: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    tui.setBusy(false);
+  }
 }
 
 /**

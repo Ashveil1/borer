@@ -1,0 +1,492 @@
+// codez TUI — a full-screen terminal UI for interactive sessions.
+//
+// Zero dependencies: raw ANSI escape codes over stdin/stdout. It implements the
+// same hook surface as the line renderer (UiHooks) plus an input loop, so chat
+// mode can swap between them without the session knowing the difference.
+//
+// Layout:
+//   ┌ transcript (scrollback viewport, PgUp/PgDn to scroll) ┐
+//   ├ status: state · model · turn · tokens · ctx% · scope ─┤
+//   └ input: codez> _ ──────────────────────────────────────┘
+//
+// Design rules:
+// - entries, not raw bytes: every hook appends a typed entry; only the viewport
+//   is painted, and repaints are throttled so streaming deltas do not flicker
+// - Ctrl-C is interrupt, not kill: first press asks the session to stop at the
+//   turn boundary, a second press within 2s exits the TUI
+// - bracketed paste: pasted text is inserted literally, Enter inside a paste
+//   never submits (the G-3 class of bug, fixed at the input layer)
+
+import type { UiHooks } from '../session/loop.js';
+import type { ToolCallRequest } from '../provider/types.js';
+
+const ESC = '\u001b[';
+
+const c = {
+  reset: `${ESC}0m`,
+  dim: `${ESC}2m`,
+  bold: `${ESC}1m`,
+  reverse: `${ESC}7m`,
+  red: `${ESC}31m`,
+  green: `${ESC}32m`,
+  yellow: `${ESC}33m`,
+  blue: `${ESC}34m`,
+  magenta: `${ESC}35m`,
+  cyan: `${ESC}36m`,
+  grey: `${ESC}90m`,
+};
+
+type EntryKind = 'user' | 'assistant' | 'reasoning' | 'tool' | 'info' | 'warn' | 'rule';
+
+interface Entry {
+  kind: EntryKind;
+  text: string;
+}
+
+const ANSI_RE = /\u001b\[[0-9;]*m/g;
+
+function visibleWidth(s: string): number {
+  return s.replace(ANSI_RE, '').length;
+}
+
+function wrap(text: string, width: number): string[] {
+  if (width <= 2) return [text];
+  const out: string[] = [];
+  for (const raw of text.split('\n')) {
+    if (raw === '') {
+      out.push('');
+      continue;
+    }
+    let line = '';
+    let lineWidth = 0;
+    let ansi = '';
+    let i = 0;
+    while (i < raw.length) {
+      const m = ANSI_RE.exec(raw);
+      if (m && m.index === i) {
+        ansi += m[0];
+        i += m[0].length;
+        continue;
+      }
+      const ch = raw[i]!;
+      const w = ch.codePointAt(0)! > 0xffff ? 2 : 1;
+      if (lineWidth + w > width && lineWidth > 0) {
+        out.push(line + ansi + c.reset);
+        line = '';
+        lineWidth = 0;
+        ansi = '';
+      }
+      line += ansi + ch;
+      lineWidth += w;
+      ansi = '';
+      i += ch.length;
+    }
+    out.push(line + ansi + c.reset);
+  }
+  return out;
+}
+
+function truncate(s: string, max: number): string {
+  return visibleWidth(s) <= max ? s : s.slice(0, Math.max(0, max - 1)) + '…';
+}
+
+export interface TuiStats {
+  left?: string;
+  right?: string;
+}
+
+export interface CodezTui {
+  start(): void;
+  stop(): void;
+  hooks: UiHooks;
+  info(text: string): void;
+  warn(text: string): void;
+  /** resolve with the next submitted input line */
+  ask(): Promise<string>;
+  /** extra status-bar text, recomputed on every repaint */
+  setStats(fn: () => TuiStats): void;
+  /** show the working/idle pill */
+  setBusy(busy: boolean): void;
+  /** callback fired when the user presses Ctrl-C during generation */
+  onInterrupt(fn: () => void): void;
+}
+
+export function createTui(opts: { model: string; runDir: string }): CodezTui {
+  const tty = process.stdout.isTTY === true && process.stdin.isTTY === true;
+  let cols = process.stdout.columns ?? 100;
+  let rows = process.stdout.rows ?? 30;
+
+  const entries: Entry[] = [];
+  let scrollOffset = 0; // 0 = follow tail
+  let busy = false;
+  let turn = 0;
+  let usageText = '';
+  let statsFn: () => TuiStats = () => ({});
+  let interrupt: (() => void) | null = null;
+  let lastCtrlC = 0;
+
+  // input state
+  let inputBuf = '';
+  let cursor = 0;
+  let pending = ''; // typed while busy, promoted to the editable buffer after
+  const history: string[] = [];
+  let historyIdx = -1;
+
+  let askResolve: ((line: string) => void) | null = null;
+  let stopped = false;
+  let repaintTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // ---- terminal plumbing ----
+
+  function enter(): void {
+    if (!tty) return;
+    process.stdout.write(`${ESC}?1049h${ESC}H${ESC}2J${ESC}?25l${ESC}?2004h`);
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdin.on('data', onData);
+    process.stdout.on('resize', onResize);
+  }
+
+  function leave(): void {
+    if (!tty) return;
+    process.stdin.removeListener('data', onData);
+    process.stdout.removeListener('resize', onResize);
+    process.stdout.write(`${ESC}?2004l${ESC}?25h${ESC}?1049l`);
+    process.stdin.setRawMode(false);
+  }
+
+  function onResize(): void {
+    cols = process.stdout.columns ?? cols;
+    rows = process.stdout.rows ?? rows;
+    repaint(true);
+  }
+
+  // ---- transcript model ----
+
+  function push(kind: EntryKind, text: string): void {
+    entries.push({ kind, text });
+    if (scrollOffset === 0) scheduleRepaint();
+  }
+
+  function entryLines(e: Entry): string[] {
+    const w = cols - 1;
+    switch (e.kind) {
+      case 'rule':
+        return [`${c.grey}${'─'.repeat(w)}${c.reset}`];
+      case 'user':
+        return wrap(`${c.blue}${c.bold}you ›${c.reset} ${e.text}`, w);
+      case 'assistant':
+        return wrap(e.text, w);
+      case 'reasoning':
+        return wrap(`${c.grey}${e.text}${c.reset}`, w);
+      case 'tool':
+        return wrap(e.text, w);
+      case 'info':
+        return wrap(`${c.magenta}${e.text}${c.reset}`, w);
+      case 'warn':
+        return wrap(`${c.yellow}${e.text}${c.reset}`, w);
+    }
+  }
+
+  function statusLine(): string {
+    const s = statsFn();
+    const state = busy ? `${c.yellow}${c.bold}● working${c.reset}` : `${c.green}● idle${c.reset}`;
+    const left = [state, c.grey + truncate(opts.model, 24) + c.reset, `turn ${turn}`]
+      .concat(s.left ? [s.left] : [])
+      .join(` ${c.grey}·${c.reset} `);
+    const right = [usageText, s.right].filter(Boolean).join('  ');
+    const pad = Math.max(1, cols - 1 - visibleWidth(left) - visibleWidth(right));
+    return `${c.grey}${'─'.repeat(1)}${c.reset}${left}${' '.repeat(pad)}${right}`;
+  }
+
+  function repaint(force = false): void {
+    if (!tty) return;
+    if (!force && repaintTimer) return;
+    if (!force) {
+      repaintTimer = setTimeout(() => {
+        repaintTimer = null;
+        repaint(true);
+      }, 33);
+      return;
+    }
+    const transcriptRows = Math.max(1, rows - 2);
+    const all: string[] = [];
+    for (const e of entries) all.push(...entryLines(e));
+
+    let start = Math.max(0, all.length - transcriptRows - scrollOffset);
+    let view = all.slice(start, start + transcriptRows);
+    while (view.length < transcriptRows) view.unshift('');
+
+    const status = statusLine();
+    const promptText = busy
+      ? `${c.grey}codez> ${pending}${c.reset}`
+      : `codez> ${inputBuf.slice(0, cursor)}${c.reverse} ${c.reset}${inputBuf.slice(cursor)}`;
+    const input = truncate(promptText, cols - 1);
+
+    process.stdout.write(
+      `${ESC}H${ESC}2J` +
+        view.join('\r\n') +
+        '\r\n' +
+        status +
+        '\r\n' +
+        input +
+        `${ESC}?25${busy ? 'l' : 'h'}`,
+    );
+  }
+
+  function scheduleRepaint(): void {
+    repaint(false);
+  }
+
+  // ---- input ----
+
+  function submit(): void {
+    const line = inputBuf.trim();
+    inputBuf = '';
+    cursor = 0;
+    historyIdx = -1;
+    if (line) history.push(line);
+    const res = askResolve;
+    askResolve = null;
+    if (res) res(line);
+    else push('user', line); // queued while busy; session picks it up next turn
+  }
+
+  function insert(text: string): void {
+    if (busy) {
+      pending += text;
+    } else {
+      inputBuf = inputBuf.slice(0, cursor) + text + inputBuf.slice(cursor);
+      cursor += text.length;
+    }
+    scheduleRepaint();
+  }
+
+  function onData(buf: Buffer): void {
+    const s = buf.toString('utf8');
+    let i = 0;
+    while (i < s.length) {
+      if (s.startsWith(`${ESC}[200~`, i)) {
+        const end = s.indexOf(`${ESC}[201~`, i + 6);
+        const chunk = end === -1 ? s.slice(i + 6) : s.slice(i + 6, end);
+        insert(chunk.replace(/\r\n?/g, '\n').replace(/\n/g, ' '));
+        i = end === -1 ? s.length : end + 6;
+        continue;
+      }
+      const ch = s[i]!;
+      if (ch === '\r' || ch === '\n') {
+        if (!busy) submit();
+        else {
+          pending = inputBuf + pending;
+          inputBuf = '';
+          cursor = 0;
+        }
+        i++;
+        continue;
+      }
+      if (ch === '\x03') {
+        const now = Date.now();
+        if (now - lastCtrlC < 2000) {
+          stopped = true;
+          const res = askResolve;
+          askResolve = null;
+          res?.('/quit');
+          return;
+        }
+        lastCtrlC = now;
+        if (busy) interrupt?.();
+        else {
+          inputBuf = '';
+          cursor = 0;
+        }
+        push('warn', busy ? 'Ctrl-C — stopping at the next turn boundary · press again to quit' : 'Ctrl-C — press again within 2s to quit');
+        i++;
+        continue;
+      }
+      if (ch === '\x04') {
+        if (!inputBuf && !busy) {
+          stopped = true;
+          const res = askResolve;
+          askResolve = null;
+          res?.('/quit');
+          return;
+        }
+        i++;
+        continue;
+      }
+      if (ch === '\x7f' || ch === '\b') {
+        if (!busy && cursor > 0) {
+          inputBuf = inputBuf.slice(0, cursor - 1) + inputBuf.slice(cursor);
+          cursor--;
+        }
+        i++;
+        continue;
+      }
+      if (ch === '\x15') {
+        if (!busy) {
+          inputBuf = '';
+          cursor = 0;
+        }
+        i++;
+        continue;
+      }
+      if (ch === ESC) {
+        const seq = s.slice(i, i + 3);
+        if (seq === `${ESC}[A`) {
+          if (history.length && !busy) {
+            historyIdx = historyIdx === -1 ? history.length - 1 : Math.max(0, historyIdx - 1);
+            inputBuf = history[historyIdx]!;
+            cursor = inputBuf.length;
+          }
+          i += 3;
+          continue;
+        }
+        if (seq === `${ESC}[B`) {
+          if (!busy && historyIdx !== -1) {
+            historyIdx++;
+            if (historyIdx >= history.length) {
+              historyIdx = -1;
+              inputBuf = '';
+            } else inputBuf = history[historyIdx]!;
+            cursor = inputBuf.length;
+          }
+          i += 3;
+          continue;
+        }
+        if (seq === `${ESC}[C`) {
+          if (!busy && cursor < inputBuf.length) cursor++;
+          i += 3;
+          continue;
+        }
+        if (seq === `${ESC}[D`) {
+          if (!busy && cursor > 0) cursor--;
+          i += 3;
+          continue;
+        }
+        if (seq === `${ESC}[5~`) {
+          scrollOffset = Math.min(entriesFlatCount(), scrollOffset + rows - 4);
+          repaint(true);
+          i += 4;
+          continue;
+        }
+        if (seq === `${ESC}[6~`) {
+          scrollOffset = Math.max(0, scrollOffset - (rows - 4));
+          repaint(true);
+          i += 4;
+          continue;
+        }
+        if (seq === `${ESC}[H` || seq === `${ESC}[1~`) {
+          if (!busy) cursor = 0;
+          i += 3;
+          continue;
+        }
+        if (seq === `${ESC}[F` || seq === `${ESC}[4~`) {
+          if (!busy) cursor = inputBuf.length;
+          i += 3;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      if (ch >= ' ') insert(ch);
+      i++;
+    }
+    scheduleRepaint();
+  }
+
+  function entriesFlatCount(): number {
+    let n = 0;
+    for (const e of entries) n += entryLines(e).length;
+    return n;
+  }
+
+  // ---- hooks ----
+
+  const toolById = new Map<string, Entry>();
+
+  const hooks: UiHooks = {
+    onTurn(n) {
+      turn = n;
+      push('rule', '');
+      scheduleRepaint();
+    },
+    onText(delta) {
+      const last = entries[entries.length - 1];
+      if (last && last.kind === 'assistant') last.text += delta;
+      else push('assistant', delta);
+      scrollOffset = 0;
+      scheduleRepaint();
+    },
+    onReasoning(delta) {
+      const last = entries[entries.length - 1];
+      if (last && last.kind === 'reasoning') last.text += delta;
+      else push('reasoning', delta);
+      scrollOffset = 0;
+      scheduleRepaint();
+    },
+    onToolStart(call: ToolCallRequest) {
+      const e: Entry = {
+        kind: 'tool',
+        text: `${c.cyan}→ ${call.name}${c.reset} ${c.grey}${truncate(call.arguments.replace(/\s+/g, ' '), 120)}${c.reset}`,
+      };
+      toolById.set(call.id, e);
+      push('tool', e.text);
+      scrollOffset = 0;
+    },
+    onToolEnd(call, ok, ms, preview) {
+      const e = toolById.get(call.id);
+      const mark = ok ? `${c.green}✓${c.reset}` : `${c.red}✗${c.reset}`;
+      const line = `${mark} ${c.cyan}${call.name}${c.reset} ${c.grey}${ms}ms${c.reset}${
+        preview ? ` ${c.grey}· ${truncate(preview.replace(/\s+/g, ' '), 100)}${c.reset}` : ''
+      }`;
+      if (e) e.text = line;
+      else push('tool', line);
+      toolById.delete(call.id);
+      scrollOffset = 0;
+      scheduleRepaint();
+    },
+    onUsage(usage, totals, contextTokens) {
+      const cache = usage.promptTokens > 0 ? Math.round((usage.cachedTokens / usage.promptTokens) * 100) : 0;
+      usageText = `tok ${totals.totalTokens} · ctx ${contextTokens} (${cache}% cached)`;
+      scheduleRepaint();
+    },
+    onInfo(text) {
+      if (text) push('warn', text);
+    },
+  };
+
+  return {
+    start: enter,
+    stop: () => {
+      stopped = true;
+      leave();
+    },
+    hooks,
+    info(text) {
+      push('info', text);
+    },
+    warn(text) {
+      if (text) push('warn', text);
+    },
+    ask() {
+      if (stopped) return Promise.resolve('/quit');
+      pending = '';
+      return new Promise((resolve) => {
+        askResolve = resolve;
+        repaint(true);
+      });
+    },
+    setStats(fn) {
+      statsFn = fn;
+      scheduleRepaint();
+    },
+    setBusy(b) {
+      busy = b;
+      if (b) scrollOffset = 0;
+      scheduleRepaint();
+    },
+    onInterrupt(fn) {
+      interrupt = fn;
+    },
+  };
+}
