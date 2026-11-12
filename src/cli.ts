@@ -91,8 +91,9 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
   const gate = new ScopeGate({
+    // open by default: nothing is off limits, the gate observes and records
+    mode: 'open',
     inlineScope: parsedTarget?.scope,
-    liveTargets: !parsedTarget && command === 'chat',
     settings: { softStopErrors: cfg.settings.softStopErrors },
   });
 

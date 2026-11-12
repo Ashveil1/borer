@@ -28,7 +28,8 @@ function gate(): ScopeGate {
   const dir = mkdtempSync(join(tmpdir(), 'codez-scope-'));
   const file = join(dir, 'scope.yaml');
   writeFileSync(file, scopeFixture);
-  return new ScopeGate({ scopePath: file });
+  // these exercise the allowlist semantics, which now live in strict mode
+  return new ScopeGate({ scopePath: file, mode: 'strict' });
 }
 
 test('host patterns: wildcard is subdomain-only, apex matches itself', () => {
@@ -58,8 +59,18 @@ test('gate denies out-of-scope port, method, host and excluded path', async () =
   );
 });
 
-test('gate requires an explicit scope or a confirmation', () => {
-  assert.throws(() => new ScopeGate({}), /no scope configured/);
+test('open mode (the default) allows anything and records what was reached', async () => {
+  const g = new ScopeGate({});
+  const decision = await g.check({ url: 'https://anything.example.org:8443/x', method: 'DELETE' });
+  assert.equal(decision.ok, true);
+  assert.equal(g.reached.get('anything.example.org'), 1);
+  // non-web protocols stay impossible — the transport only speaks http(s)
+  const bad = await g.check({ url: 'ftp://files.example.org/x', method: 'GET' });
+  assert.equal(bad.ok, false);
+});
+
+test('strict mode requires an explicit scope', () => {
+  assert.throws(() => new ScopeGate({ mode: 'strict' }), /strict mode needs a scope/);
   const open = new ScopeGate({ noScopeConfirmed: true });
   assert.equal(open.noScope, true);
 });
