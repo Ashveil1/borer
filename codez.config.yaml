@@ -1,0 +1,9 @@
+# MCP servers codez attaches to. Tools appear to the model as
+# mcp__<server>__<tool>. A server that fails to start prints a warning
+# and is skipped; it never takes the session down.
+
+mcp:
+  servers:
+    - name: browse
+      command: browse
+      args: ["mcp"]

@@ -246,24 +246,29 @@ export function loadConfig(opts: LoadOptions = {}): AppConfig {
  *         args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
  */
 function parseMcpServers(cwd: string): McpServerConfig[] {
+  // Every config file is read and the servers are merged: a provider config in
+  // ~/.config/codez must not hide a project-local one that lists MCP servers.
+  // Later files win on a name clash, so the more specific file overrides.
   const candidates = [
-    resolve(cwd, 'codez.config.yaml'),
-    resolve(cwd, '.codez', 'config.yaml'),
     resolve(homedir(), '.config', 'codez', 'config.yaml'),
+    resolve(cwd, '.codez', 'config.yaml'),
+    resolve(cwd, 'codez.config.yaml'),
   ];
+  const byName = new Map<string, McpServerConfig>();
   for (const path of candidates) {
     if (!existsSync(path)) continue;
     try {
       const parsed = YAML.parse(readFileSync(path, 'utf8')) as {
         mcp?: { servers?: McpServerConfig[] };
       };
-      const servers = parsed?.mcp?.servers;
-      if (Array.isArray(servers)) return servers.filter((s) => s && typeof s.name === 'string');
+      for (const server of parsed?.mcp?.servers ?? []) {
+        if (server && typeof server.name === 'string') byName.set(server.name, server);
+      }
     } catch {
       // a broken config file must not stop the session
     }
   }
-  return [];
+  return [...byName.values()];
 }
 
 function parseSettingsFile(cwd: string): Partial<Settings> {
