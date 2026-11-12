@@ -64,3 +64,26 @@ memory: 12 experiment(s), 4 technique(s), 3 host profile(s) — 9 confirmed
 and the prompt gets a `<memory>` block plus, when the task names a host, a
 `<target-history>` block listing what was already found there and what not to
 retry. A technique's score decays as it fails, so stale advice sinks on its own.
+
+## Lifecycle — started and stopped with the session
+
+A stdio MCP server is codez's child: it starts with the session and dies with
+it. Some servers need a companion daemon on a fixed port (browse's relay on
+19988). Declare it and codez owns it too:
+
+```yaml
+mcp:
+  servers:
+    - name: browse
+      command: browse
+      args: ["mcp"]
+      relay:
+        command: browse
+        args: ["serve"]
+        port: 19988
+```
+
+On startup codez probes the port: if nothing answers it starts the relay and
+waits for the port; if something is already there it reuses it and leaves it
+running on exit. Either way `codez` cleans up after itself — start a session,
+quit, and nothing is left listening.

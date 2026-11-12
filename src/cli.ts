@@ -15,6 +15,7 @@ import { bashTool } from './tools/bash.js';
 import { metaTools } from './tools/meta.js';
 import { loadSkills, skillIndex, skillTool } from './tools/skills.js';
 import { loadMcpTools } from './mcp/client.js';
+import { ensureRelay, stopRelays, type ManagedRelay } from './mcp/lifecycle.js';
 import { LearningMemory } from './store/learning.js';
 import { learningTools } from './tools/learn.js';
 import { httpTool, netTool, transformTool, diffTool, mutateTool } from './tools/net.js';
@@ -138,7 +139,20 @@ export async function main(argv: string[]): Promise<number> {
   for (const tool of learningTools(memory)) tools.register(tool);
   const learned = memory.stats();
 
-  // MCP servers from codez.config.yaml — their tools appear as mcp__<server>__<tool>
+  // MCP servers from codez.config.yaml — their tools appear as mcp__<server>__<tool>.
+  // A server's companion daemon (a relay) is started first and stopped on exit,
+  // so nothing is left listening after codez quits.
+  const relays: ManagedRelay[] = [];
+  for (const server of cfg.mcpServers) {
+    if (!server.relay) continue;
+    try {
+      const relay = await ensureRelay(server.name, server.relay);
+      relays.push(relay);
+      if (relay.started) renderer.info(`mcp ${server.name}: relay started (${server.relay.command})`);
+    } catch (err) {
+      renderer.warn(`mcp ${server.name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   const mcpTools = await loadMcpTools(cfg.mcpServers);
   for (const tool of mcpTools.tools) tools.register(tool);
   for (const error of mcpTools.errors) renderer.warn(`mcp server failed: ${error}`);
@@ -256,6 +270,7 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   } finally {
     for (const conn of mcpTools.connections) conn.close();
+    stopRelays(relays);
     memory.close();
     await proxy.close();
     await log.close();

@@ -30,6 +30,8 @@ export interface McpServerConfig {
   url?: string;
   /** skip startup failures instead of warning loudly */
   optional?: boolean;
+  /** a companion daemon this server needs (e.g. a relay on a fixed port) */
+  relay?: { command: string; args?: string[]; port?: number; timeoutMs?: number };
 }
 
 interface JsonRpcResponse {
