@@ -19,6 +19,16 @@ import { httpTool, netTool, transformTool, diffTool, mutateTool } from './tools/
 import { verifyTool, reportTool } from './tools/evidence.js';
 import { BackgroundJobs, jobTool } from './tools/jobs.js';
 import { sessionTool, loadMessages } from './tools/session.js';
+import type { ChatMessage } from './provider/types.js';
+import {
+  listSessions,
+  formatSessionList,
+  resumeMessages,
+  deleteSession,
+  archiveSession,
+  ageOf,
+  type SessionInfo,
+} from './session/sessions.js';
 import { AgentSession } from './session/loop.js';
 import { notify, notifyConfigFromEnv } from './runner/notify.js';
 import { createRenderer } from './ui/render.js';
@@ -153,19 +163,21 @@ export async function main(argv: string[]): Promise<number> {
     get: (_, key) => (activeUi as Record<string, unknown>)[key as string],
   });
   const chatStop = { stopped: false };
-  const session = new AgentSession({
-    profile,
-    client: client as never,
-    contextWindow: client.contextWindow,
-    tools,
-    ctx,
-    settings: cfg.settings,
-    log,
-    ui: uiProxy,
-    shouldStop: () => existsSync(stopFile) || chatStop.stopped,
-    initialMessages: values.resume ? loadMessages(runDir) : undefined,
-    extraInstructions: skillIndex(skills) || undefined,
-  });
+  const makeSession = (messages?: ChatMessage[]): AgentSession =>
+    new AgentSession({
+      profile,
+      client: client as never,
+      contextWindow: client.contextWindow,
+      tools,
+      ctx,
+      settings: cfg.settings,
+      log,
+      ui: uiProxy,
+      shouldStop: () => existsSync(stopFile) || chatStop.stopped,
+      initialMessages: messages,
+      extraInstructions: skillIndex(skills) || undefined,
+    });
+  let session = makeSession(values.resume ? loadMessages(runDir) : undefined);
 
   renderer.info(`run ${runDir}`);
   renderer.info(`proxy ${proxy.url} (child processes are observed); open — nothing is off limits`);
@@ -213,10 +225,17 @@ export async function main(argv: string[]): Promise<number> {
           chatStop.stopped = true;
         });
         activeUi = tui.hooks;
-        await tuiChatLoop(session, tui, log, task, runDir);
+        const runsRoot = resolve(cfg.runDir);
+    await tuiChatLoop(
+      { session, tui, log, runDir: runsRoot, makeSession, switchTo: (s) => (session = s) },
+      task,
+    );
         return 0;
       }
-      await chatLoop(session, renderer, log, task);
+      await chatLoop(
+      { session, renderer, log, runDir: resolve(cfg.runDir), makeSession, switchTo: (s) => (session = s) },
+      task,
+    );
       return 0;
     }
 
@@ -230,10 +249,72 @@ export async function main(argv: string[]): Promise<number> {
   }
 }
 
+
+/**
+ * The /resume flow shared by both renderers: list, pick, and hand back the
+ * session to switch to. Returns undefined when the operator backs out.
+ */
+async function pickSession(
+  runDir: string,
+  say: (text: string) => void,
+  ask: (prompt: string) => Promise<string>,
+): Promise<{ session: SessionInfo } | 'empty' | undefined> {
+  const sessions = listSessions(runDir);
+  if (sessions.length === 0) return 'empty';
+  say('sessions (newest first):');
+  for (const line of formatSessionList(sessions)) say(line);
+  say('pick a number, "d <n>" to delete, "a <n>" to archive, empty cancels');
+  const answer = (await ask('resume> ')).trim();
+  if (!answer) return undefined;
+  const [verb, arg] = answer.split(/\s+/, 2);
+  const index = Number.parseInt(arg ?? verb ?? '', 10);
+  const picked = sessions[index - 1];
+  if (!picked) {
+    say(`no session at ${arg ?? verb}`);
+    return undefined;
+  }
+  if (verb === 'd' && arg) {
+    deleteSession(picked);
+    say(`deleted ${picked.id}`);
+    return undefined;
+  }
+  if (verb === 'a' && arg) {
+    const dest = archiveSession(picked, runDir);
+    say(`archived ${picked.id} → ${dest}`);
+    return undefined;
+  }
+  return { session: picked };
+}
+
+/** rebuild the agent on top of an existing transcript */
+function applyResume(
+  picked: SessionInfo,
+  makeSession: (messages?: ChatMessage[]) => AgentSession,
+  switchTo: (session: AgentSession) => void,
+  say: (text: string) => void,
+): AgentSession | undefined {
+  const messages = resumeMessages(picked);
+  if (!messages) {
+    say(`cannot read ${picked.id}/messages.json`);
+    return undefined;
+  }
+  const next = makeSession(messages);
+  switchTo(next);
+  say(`resumed ${picked.id} · ${picked.turns} turns · ${ageOf(picked.updated)} ago — ${picked.title.slice(0, 70)}`);
+  return next;
+}
+
+interface LoopCtx {
+  session: AgentSession;
+  renderer: ReturnType<typeof createRenderer>;
+  log: EventLog;
+  runDir: string;
+  makeSession: (messages?: ChatMessage[]) => AgentSession;
+  switchTo: (session: AgentSession) => void;
+}
+
 async function chatLoop(
-  session: AgentSession,
-  renderer: ReturnType<typeof createRenderer>,
-  log: EventLog,
+  { session, renderer, log, runDir, makeSession, switchTo }: LoopCtx,
   initial?: string,
 ): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
@@ -255,6 +336,15 @@ async function chatLoop(
       renderer.info(`context ${session.contextTokens} tokens`);
       continue;
     }
+    if (line === '/resume') {
+      const picked = await pickSession(runDir, (text) => renderer.info(text), ask);
+      if (picked === 'empty') renderer.info(`no sessions yet in ${runDir}`);
+      else if (picked) {
+        const next = applyResume(picked.session, makeSession, switchTo, (text) => renderer.info(text));
+        if (next) session = next;
+      }
+      continue;
+    }
     await session.run(line);
   }
   rl.close();
@@ -266,12 +356,11 @@ async function chatLoop(
  * instead of tearing the screen down.
  */
 async function tuiChatLoop(
-  session: AgentSession,
-  tui: CodezTui,
-  log: EventLog,
+  ctx: Omit<LoopCtx, 'renderer'> & { tui: CodezTui },
   initial?: string,
-  runDir?: string,
 ): Promise<void> {
+  let { session } = ctx;
+  const { tui, log, runDir, makeSession, switchTo } = ctx;
   tui.start();
   try {
     if (initial) await runTurn(session, tui, initial, log);
@@ -283,7 +372,18 @@ async function tuiChatLoop(
         continue;
       }
       if (line === '/help') {
-        tui.info('commands: /usage · /help · /quit — Ctrl-C interrupts, twice quits, PgUp/PgDn scrolls');
+        tui.info(
+          'commands: /resume · /usage · /help · /quit — Ctrl-C interrupts, twice quits, PgUp/PgDn scrolls',
+        );
+        continue;
+      }
+      if (line === '/resume') {
+        const picked = await pickSession(runDir, (text) => tui.info(text), (prompt) => tui.ask(prompt));
+        if (picked === 'empty') tui.info('no sessions yet in ' + runDir);
+        else if (picked) {
+          const next = applyResume(picked.session, makeSession, switchTo, (text) => tui.info(text));
+          if (next) session = next;
+        }
         continue;
       }
       if (!line) continue;

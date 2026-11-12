@@ -125,7 +125,7 @@ export interface CodezTui {
   info(text: string): void;
   warn(text: string): void;
   /** resolve with the next submitted input line */
-  ask(): Promise<string>;
+  ask(prompt?: string): Promise<string>;
   /** show the working/idle pill */
   setBusy(busy: boolean): void;
   /** callback fired when the user presses Ctrl-C during generation */
@@ -153,6 +153,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
   let historyIdx = -1;
 
   let askResolve: ((line: string) => void) | null = null;
+  let promptLabel = '> ';
   let stopped = false;
   let repaintTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -231,7 +232,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     while (view.length < transcriptRows) view.unshift('');
 
     const queued = queue.length ? ` ${c.grey}[+${queue.length} queued]${c.reset}` : '';
-    const promptText = `> ${inputBuf.slice(0, cursor)}${c.reverse} ${c.reset}${inputBuf.slice(cursor)}${queued}`;
+    const promptText = `${promptLabel}${inputBuf.slice(0, cursor)}${c.reverse} ${c.reset}${inputBuf.slice(cursor)}${queued}`;
     const input = truncate(promptText, cols - 1);
 
     process.stdout.write(
@@ -537,7 +538,8 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     warn(text) {
       if (text) push('warn', text);
     },
-    ask() {
+    ask(prompt?: string) {
+      promptLabel = prompt ?? '> ';
       if (stopped) return Promise.resolve('/quit');
       const queued = queue.shift();
       if (queued !== undefined) return Promise.resolve(queued);
