@@ -254,16 +254,31 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     scheduleRepaint();
   }
 
+  // a chunk can end in the middle of a paste marker (ESC[20 | 0~) or mid-UTF-8;
+  // whatever is left over is carried into the next chunk instead of being typed
+  let carry = '';
+
   function onData(buf: Buffer): void {
-    const s = buf.toString('utf8');
+    const s = carry + buf.toString('utf8');
+    carry = '';
     let i = 0;
     while (i < s.length) {
       if (s.startsWith(`${ESC}[200~`, i)) {
         const end = s.indexOf(`${ESC}[201~`, i + 6);
-        const chunk = end === -1 ? s.slice(i + 6) : s.slice(i + 6, end);
+        if (end === -1) {
+          // paste is still streaming in: hold everything from the marker on
+          carry = s.slice(i);
+          return;
+        }
+        const chunk = s.slice(i + 6, end);
         insert(chunk.replace(/\r\n?/g, '\n').replace(/\n/g, ' '));
-        i = end === -1 ? s.length : end + 6;
+        i = end + 6;
         continue;
+      }
+      // a marker split across chunks: keep the fragment, type nothing
+      if (s.length - i < 6 && `${ESC}[200~`.startsWith(s.slice(i))) {
+        carry = s.slice(i);
+        return;
       }
       const ch = s[i]!;
       if (ch === '\r' || ch === '\n') {
