@@ -41,6 +41,8 @@ type EntryKind = 'user' | 'assistant' | 'reasoning' | 'tool' | 'info' | 'warn' |
 interface Entry {
   kind: EntryKind;
   text: string;
+  /** reasoning only: collapsed to one line once the answer starts */
+  collapsed?: boolean;
 }
 
 const ANSI_RE = /\u001b\[[0-9;]*m/g;
@@ -176,18 +178,17 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     const w = cols - 1;
     switch (e.kind) {
       case 'rule':
-        return [`${c.grey}${c.dim}── ${e.text}${c.reset}`];
+        // a bare blank line separates exchanges — quieter than any marker
+        return [''];
       case 'user':
         return wrap(`${c.grey}you ›${c.reset} ${e.text}`, w);
       case 'assistant':
         return wrap(e.text, w);
-      case 'reasoning': {
-        // reasoning streams long; show only the live tail so it cannot wall
-        // the screen — full text stays in events.jsonl
-        const lines = wrap(`${c.grey}${e.text}${c.reset}`, w);
-        if (lines.length <= 2) return lines;
-        return [`${c.grey}⋯${c.reset}`, ...lines.slice(-2)];
-      }
+      case 'reasoning':
+        if (e.collapsed) {
+          return [`${c.grey}· thought ${e.text.length} chars${c.reset}`];
+        }
+        return wrap(`${c.grey}${e.text}${c.reset}`, w);
       case 'tool':
         return wrap(e.text, w);
       case 'info':
@@ -200,18 +201,15 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
   function statusLine(): string {
     const s = statsFn();
     const state = busy ? `${c.yellow}working${c.reset}` : `${c.green}idle${c.reset}`;
-    const left = [state, c.grey + truncate(opts.model, 24) + c.reset, `turn ${turn}`]
+    const left = [state, c.grey + truncate(opts.model, 24) + c.reset]
       .concat(s.left ? [s.left] : [])
       .join(` ${c.grey}·${c.reset} `);
     const right = [usageText, s.right].filter(Boolean).join('  ');
     const avail = Math.max(10, cols - 1 - visibleWidth(right) - 2);
     let leftText = left;
     if (visibleWidth(leftText) > avail) {
-      // drop the scope text first, then the model name, then hard-truncate
-      leftText = [state, `turn ${turn}`].join(` ${c.grey}·${c.reset} `);
-      if (visibleWidth(leftText) > avail) {
-        leftText = state;
-      }
+      // drop the scope text first, then hard-truncate to the state word
+      leftText = state;
     }
     const pad = ' '.repeat(Math.max(1, cols - 1 - visibleWidth(leftText) - visibleWidth(right)));
     return `${leftText}${pad}${right}`;
@@ -428,13 +426,20 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
   const hooks: UiHooks = {
     onTurn(n) {
       turn = n;
-      push('rule', `turn ${n}`);
+      push('rule', '');
       scheduleRepaint();
     },
     onText(delta) {
       const last = entries[entries.length - 1];
       if (last && last.kind === 'assistant') last.text += delta;
-      else push('assistant', delta);
+      else {
+        // the answer is starting — fold every reasoning block of this turn
+        // into a one-line trace; full text stays in events.jsonl
+        for (const e of entries) {
+          if (e.kind === 'reasoning' && !e.collapsed) e.collapsed = true;
+        }
+        push('assistant', delta);
+      }
       scrollOffset = 0;
       scheduleRepaint();
     },
