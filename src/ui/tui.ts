@@ -172,7 +172,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
         // a bare blank line separates exchanges — quieter than any marker
         return [''];
       case 'user':
-        return wrap(`${c.grey}you ›${c.reset} ${e.text}`, w);
+        return wrap(`${c.grey}you:${c.reset} ${e.text}`, w);
       case 'assistant':
         return wrap(e.text, w);
       case 'reasoning':
@@ -231,7 +231,11 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     inputBuf = '';
     cursor = 0;
     historyIdx = -1;
-    if (line) history.push(line);
+    if (line) {
+      history.push(line);
+      // echo what the operator said — the transcript should read like a log
+      push('user', line);
+    }
     if (busy) {
       if (line) queue.push(line);
       scheduleRepaint();
