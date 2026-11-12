@@ -125,10 +125,11 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
   let interrupt: (() => void) | null = null;
   let lastCtrlC = 0;
 
-  // input state
+  // input state — one editable buffer at all times (even while the model is
+  // working); Enter during a turn queues the line for the next turn boundary
   let inputBuf = '';
   let cursor = 0;
-  let pending = ''; // typed while busy, promoted to the editable buffer after
+  const queue: string[] = [];
   const history: string[] = [];
   let historyIdx = -1;
 
@@ -218,9 +219,8 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     while (view.length < transcriptRows) view.unshift('');
 
     const status = statusLine();
-    const promptText = busy
-      ? `${c.grey}codez> ${pending}${c.reset}`
-      : `codez> ${inputBuf.slice(0, cursor)}${c.reverse} ${c.reset}${inputBuf.slice(cursor)}`;
+    const queued = queue.length ? ` ${c.grey}[+${queue.length} queued]${c.reset}` : '';
+    const promptText = `codez> ${inputBuf.slice(0, cursor)}${c.reverse} ${c.reset}${inputBuf.slice(cursor)}${queued}`;
     const input = truncate(promptText, cols - 1);
 
     process.stdout.write(
@@ -246,19 +246,21 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     cursor = 0;
     historyIdx = -1;
     if (line) history.push(line);
+    if (busy) {
+      if (line) queue.push(line);
+      scheduleRepaint();
+      return;
+    }
+    const next = line || queue.shift() || '';
     const res = askResolve;
     askResolve = null;
-    if (res) res(line);
-    else push('user', line); // queued while busy; session picks it up next turn
+    if (res) res(next);
+    else if (next) queue.unshift(next);
   }
 
   function insert(text: string): void {
-    if (busy) {
-      pending += text;
-    } else {
-      inputBuf = inputBuf.slice(0, cursor) + text + inputBuf.slice(cursor);
-      cursor += text.length;
-    }
+    inputBuf = inputBuf.slice(0, cursor) + text + inputBuf.slice(cursor);
+    cursor += text.length;
     scheduleRepaint();
   }
 
@@ -275,12 +277,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
       }
       const ch = s[i]!;
       if (ch === '\r' || ch === '\n') {
-        if (!busy) submit();
-        else {
-          pending = inputBuf + pending;
-          inputBuf = '';
-          cursor = 0;
-        }
+        submit();
         i++;
         continue;
       }
@@ -315,25 +312,32 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
         continue;
       }
       if (ch === '\x7f' || ch === '\b') {
-        if (!busy && cursor > 0) {
+        if (cursor > 0) {
           inputBuf = inputBuf.slice(0, cursor - 1) + inputBuf.slice(cursor);
           cursor--;
         }
         i++;
         continue;
       }
+      if (ch === '\x17') {
+        // Ctrl-W: delete the word before the cursor
+        const before = inputBuf.slice(0, cursor);
+        const cut = before.replace(/\S*\s*$/, '');
+        inputBuf = cut + inputBuf.slice(cursor);
+        cursor = cut.length;
+        i++;
+        continue;
+      }
       if (ch === '\x15') {
-        if (!busy) {
-          inputBuf = '';
-          cursor = 0;
-        }
+        inputBuf = inputBuf.slice(cursor);
+        cursor = 0;
         i++;
         continue;
       }
       if (ch === ESC) {
         const seq = s.slice(i, i + 3);
         if (seq === `${ESC}[A`) {
-          if (history.length && !busy) {
+          if (history.length) {
             historyIdx = historyIdx === -1 ? history.length - 1 : Math.max(0, historyIdx - 1);
             inputBuf = history[historyIdx]!;
             cursor = inputBuf.length;
@@ -342,7 +346,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
           continue;
         }
         if (seq === `${ESC}[B`) {
-          if (!busy && historyIdx !== -1) {
+          if (historyIdx !== -1) {
             historyIdx++;
             if (historyIdx >= history.length) {
               historyIdx = -1;
@@ -354,12 +358,12 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
           continue;
         }
         if (seq === `${ESC}[C`) {
-          if (!busy && cursor < inputBuf.length) cursor++;
+          if (cursor < inputBuf.length) cursor++;
           i += 3;
           continue;
         }
         if (seq === `${ESC}[D`) {
-          if (!busy && cursor > 0) cursor--;
+          if (cursor > 0) cursor--;
           i += 3;
           continue;
         }
@@ -376,12 +380,12 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
           continue;
         }
         if (seq === `${ESC}[H` || seq === `${ESC}[1~`) {
-          if (!busy) cursor = 0;
+          cursor = 0;
           i += 3;
           continue;
         }
         if (seq === `${ESC}[F` || seq === `${ESC}[4~`) {
-          if (!busy) cursor = inputBuf.length;
+          cursor = inputBuf.length;
           i += 3;
           continue;
         }
@@ -470,7 +474,8 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
     },
     ask() {
       if (stopped) return Promise.resolve('/quit');
-      pending = '';
+      const queued = queue.shift();
+      if (queued !== undefined) return Promise.resolve(queued);
       return new Promise((resolve) => {
         askResolve = resolve;
         repaint(true);
