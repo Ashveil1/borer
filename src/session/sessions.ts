@@ -5,7 +5,7 @@
 // Nothing here is new state — it reads what a run already left behind, so a
 // session can be listed, inspected and resumed without the agent running.
 
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import type { ChatMessage } from '../provider/types.js';
 
@@ -135,13 +135,12 @@ function copyDirContents(from: string, to: string): void {
 export function archiveSession(session: SessionInfo, runDir: string): string {
   const archiveRoot = join(runDir, '.archived');
   const dest = join(archiveRoot, session.id);
-  if (!existsSync(archiveRoot)) readdirSync(runDir); // no-op guard for ordering
   try {
+    mkdirSync(archiveRoot, { recursive: true });
     renameSync(session.dir, dest);
     return dest;
   } catch {
     // different filesystem or locked: copy then remove the original
-    const { mkdirSync } = require('node:fs') as typeof import('node:fs');
     mkdirSync(dest, { recursive: true });
     copyDirContents(session.dir, dest);
     rmSync(session.dir, { recursive: true, force: true });
