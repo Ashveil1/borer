@@ -199,7 +199,7 @@ export function createTui(opts: { model: string; runDir: string }): CodezTui {
 
   function statusLine(): string {
     const s = statsFn();
-    const state = busy ? `${c.yellow}● working${c.reset}` : `${c.green}● idle${c.reset}`;
+    const state = busy ? `${c.yellow}working${c.reset}` : `${c.green}idle${c.reset}`;
     const left = [state, c.grey + truncate(opts.model, 24) + c.reset, `turn ${turn}`]
       .concat(s.left ? [s.left] : [])
       .join(` ${c.grey}·${c.reset} `);
