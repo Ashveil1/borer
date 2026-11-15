@@ -27,6 +27,7 @@ import {
   listSessions,
   formatSessionList,
   resumeMessages,
+  recoveryBrief,
   deleteSession,
   archiveSession,
   ageOf,
@@ -287,16 +288,40 @@ async function pickSession(
   say: (text: string) => void,
   ask: (prompt: string) => Promise<string>,
 ): Promise<{ session: SessionInfo } | 'empty' | undefined> {
-  const sessions = listSessions(runDir);
+  let sessions = listSessions(runDir);
   if (sessions.length === 0) return 'empty';
-  say('sessions (newest first):');
-  for (const line of formatSessionList(sessions)) say(line);
-  say('pick a number, "d <n>" to delete, "a <n>" to archive, empty cancels');
-  const answer = (await ask('resume203a ')).trim();
-  if (!answer) return undefined;
+  let query = '';
+  for (;;) {
+    const shown = query ? filterSessions(sessions, query) : sessions;
+    say(query ? `${shown.length} of ${sessions.length} sessions matching "${query}":` : 'sessions (newest first):');
+    if (shown.length === 0) say('  (nothing matches — empty line clears the filter)');
+    for (const line of formatSessionList(shown)) say(line);
+    say('pick a number, "d <n>" delete, "a <n>" archive, "text" to search, empty cancels');
+    const answer = (await ask('resume203a ')).trim();
+    if (!answer) return undefined;
+    // bare words search; a verb with a number acts
+    if (!/^(d|a)\s+\d+$/.test(answer) && !/^\d+$/.test(answer)) {
+      query = answer;
+      continue;
+    }
+    return await actOnSession(answer, shown, runDir, say);
+  }
+}
+
+function filterSessions(sessions: SessionInfo[], query: string): SessionInfo[] {
+  const q = query.toLowerCase();
+  return sessions.filter((s) => `${s.title} ${s.summary ?? ''} ${s.id}`.toLowerCase().includes(q));
+}
+
+async function actOnSession(
+  answer: string,
+  shown: SessionInfo[],
+  runDir: string,
+  say: (text: string) => void,
+): Promise<{ session: SessionInfo } | undefined> {
   const [verb, arg] = answer.split(/\s+/, 2);
   const index = Number.parseInt(arg ?? verb ?? '', 10);
-  const picked = sessions[index - 1];
+  const picked = shown[index - 1];
   if (!picked) {
     say(`no session at ${arg ?? verb}`);
     return undefined;
@@ -307,7 +332,7 @@ async function pickSession(
     return undefined;
   }
   if (verb === 'a' && arg) {
-    const dest = archiveSession(picked, runDir);
+    const dest = archiveSession(picked, resolve(runDir));
     say(`archived ${picked.id} → ${dest}`);
     return undefined;
   }
@@ -321,14 +346,15 @@ function applyResume(
   switchTo: (session: AgentSession) => void,
   say: (text: string) => void,
 ): AgentSession | undefined {
-  const messages = resumeMessages(picked);
+  const messages = resumeMessages(picked) ?? recoveryBrief(picked);
   if (!messages) {
     say(`cannot read ${picked.id}/messages.json`);
     return undefined;
   }
   const next = makeSession(messages);
   switchTo(next);
-  say(`resumed ${picked.id} · ${picked.turns} turns · ${ageOf(picked.updated)} ago — ${picked.title.slice(0, 70)}`);
+  const how = picked.hasTranscript === false ? 'no transcript, notes recovered' : `${picked.turns} turns`;
+  say(`resumed ${picked.id} · ${how} · ${ageOf(picked.updated)} ago — ${picked.title.slice(0, 70)}`);
   return next;
 }
 
