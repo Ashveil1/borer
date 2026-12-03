@@ -227,8 +227,14 @@ export function loadConfig(opts: LoadOptions = {}): AppConfig {
   }
 
   const settings: Settings = { ...DEFAULT_SETTINGS, ...parseSettingsFile(cwd), ...opts.overrides };
+  const selected = opts.profileIds ? providers.filter((p) => opts.profileIds!.includes(p.id)) : providers;
+  if (selected.length === 0) {
+    throw new Error(
+      `unknown profile: ${opts.profileIds!.join(', ')}; configured: ${providers.map((p) => p.id).join(', ')}`,
+    );
+  }
   return {
-    providers: opts.profileIds ? providers.filter((p) => opts.profileIds!.includes(p.id)) : providers,
+    providers: selected,
     settings,
     runDir: resolve(cwd, 'runs'),
     envPath,

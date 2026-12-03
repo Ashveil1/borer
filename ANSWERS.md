@@ -21,9 +21,7 @@
   1. `Base URL`: `https://developer.amd.com.cn/radeon/api/v1`
      * `Model`: `Qwen3.8-27B`
      * `API Key`: `<REDACTED-see-.env-BORER_API_KEY_1>`
-  2. `Base URL`: `https://api.tokenlab.amd.com/v1`
-     * `Model`: `DeepSeek-V4.1-Flash`
-     * `API Key`: `<REDACTED-see-.env-BORER_API_KEY_2>`
+  2. ~~`Base URL`: `https://api.tokenlab.amd.com/v1` / `Model`: `DeepSeek-V4.1-Flash`~~ — **ปิดใช้งาน**: ใช้เฉพาะ provider ของ `Qwen3.8-27B` (ลบ `BORER_PROVIDER_2_*` ออกจาก `.env` แล้ว)
 * **B2. Context Window**: **ระบบตรวจจับจากชื่อโมเดลอัตโนมัติ** หรือยอมให้ผู้ใช้ตั้งค่าเอง หากไม่ตั้งค่าและตรวจจับไม่ได้ ให้ระบบหยุดการทำงานเพื่อความปลอดภัย
 * **B3. งบประมาณต่อ Run**: **ไม่จำกัดโดยค่าเริ่มต้น (Unlimited Budget)** แต่สร้างสวิตช์และ Config เปิดให้ผู้ใช้กำหนดขอบเขตเพิ่มเติมได้ตามต้องการ
 * **B4. การตั้งค่า Model Optimization**: เลือกปรับแต่ง (Optimize) ค่า `temperature`, `top_p`, และ `reasoning_effort` ให้ดีที่สุดสำหรับแต่ละโมเดลที่นำมาทดสอบ พร้อมเปิดให้ผู้ใช้ปรับเปลี่ยนค่าได้ใน Config
